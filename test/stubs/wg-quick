@@ -2,4 +2,6 @@
 # Test stub for wg-quick(8): `strip` prints nothing; no interface is touched.
 set -euo pipefail
 echo "wg-quick $*" >>"${WG_STUB_LOG:-/dev/null}"
+# WG_STUB_FAIL_STRIP=1 makes `strip` fail.
+[[ "${WG_STUB_FAIL_STRIP:-0}" == 1 && "${1:-}" == strip ]] && exit 1
 exit 0

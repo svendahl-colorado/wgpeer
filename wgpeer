@@ -4,16 +4,19 @@
 set -euo pipefail
 umask 077 # every file wgpeer creates (backups, client configs) is owner-only (T03)
 
-die() { echo "wgpeer: $*" >&2; exit 1; }
+die() {
+  echo "wgpeer: $*" >&2; exit 1
+}
 need() { command -v "$1" >/dev/null || die "missing command: $1"; }
 
 CONF_FILE="${WGPEER_CONF:-/etc/wgpeer.conf}"
-WG_IF="wg0"; WG_DIR="/etc/wireguard"
-ENDPOINT=""            # required, e.g. vpn.example.com:51820
-DNS=""                 # optional, e.g. 10.6.0.1
+WG_IF="wg0"
+WG_DIR="/etc/wireguard"
+ENDPOINT="" # required, e.g. vpn.example.com:51820
+DNS=""      # optional, e.g. 10.6.0.1
 CLIENT_ALLOWED_IPS="0.0.0.0/0, ::/0"
 KEEPALIVE=25
-MTU=""                 # optional, e.g. 1280 for restrictive networks
+MTU="" # optional, e.g. 1280 for restrictive networks
 # The config file is sourced as root, so only root may be able to change it (T01).
 # Open it once and check and load that same open file, so it can't be swapped
 # between the check and the load.
@@ -24,7 +27,7 @@ if [[ -e "$CONF_FILE" ]]; then
   [[ -f "/proc/self/fd/$conf_fd" ]] || die "$CONF_FILE is not a regular file"
   read -r conf_uid conf_mode < <(stat -L -c '%u %a' "/proc/self/fd/$conf_fd") || true
   [[ "${conf_uid:-}" == 0 ]] || die "$CONF_FILE must be owned by root"
-  [[ "${conf_mode:-}" =~ ^[0-7]+$ ]] && (( (8#$conf_mode & 8#022) == 0 )) ||
+  [[ "${conf_mode:-}" =~ ^[0-7]+$ ]] && (((8#$conf_mode & 8#022) == 0)) ||
     die "$CONF_FILE must not be writable by group or others"
   # shellcheck disable=SC1090
   source "/proc/self/fd/$conf_fd"
@@ -36,7 +39,7 @@ SERVER_CONF="$WG_DIR/$WG_IF.conf"
 CLIENT_DIR="$WG_DIR/clients"
 
 usage() {
-cat <<USAGE
+  cat <<USAGE
 wgpeer - manage peers in $SERVER_CONF
 
   add NAME [--pubkey KEY] [--ip 10.x.y.z] [--psk]   add a peer, apply live
@@ -54,7 +57,8 @@ USAGE
 
 preflight() {
   [[ $EUID -eq 0 ]] || die "run as root (sudo)"
-  need wg; need wg-quick
+  need wg
+  need wg-quick
   [[ -f "$SERVER_CONF" ]] || die "$SERVER_CONF not found"
   if grep -Eiq '^\s*SaveConfig\s*=\s*true' "$SERVER_CONF"; then
     die "SaveConfig=true is set; the file would be overwritten on shutdown. Set it to false first."
@@ -63,7 +67,13 @@ preflight() {
 
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "name must match [A-Za-z0-9._-], max 32 chars"; }
 
-apply() { bash -c "wg syncconf '$WG_IF' <(wg-quick strip '$WG_IF')"; }
+# Strips first, so a failing wg-quick is a failed apply, not an empty config
+# that would drop every peer (AC-04, AC-10).
+apply() {
+  local stripped
+  stripped=$(wg-quick strip "$WG_IF") || return 1
+  wg syncconf "$WG_IF" <(printf '%s\n' "$stripped")
+}
 
 # Backs up the server config, owner-only whatever the original's mode (T03).
 backup() {
@@ -112,23 +122,37 @@ server_addr() { awk -F= '/^[[:space:]]*Address/ {gsub(/[ \t]/,"",$2); print $2; 
 
 next_ip() {
   local addr base used n
-  addr=$(server_addr); [[ "$addr" == */24 ]] || die "only /24 server addresses supported (found '$addr')"
+  addr=$(server_addr)
+  [[ "$addr" == */24 ]] || die "only /24 server addresses supported (found '$addr')"
   base=${addr%.*}
-  used=$(parse_peers | awk '{print $3}'; echo "${addr%/*}")
+  used=$(
+    parse_peers | awk '{print $3}'
+    echo "${addr%/*}"
+  )
   for n in $(seq 2 254); do
-    grep -qx "$base.$n" <<<"$used" || { echo "$base.$n"; return; }
+    grep -qx "$base.$n" <<<"$used" || {
+      echo "$base.$n"; return
+    }
   done
   die "no free address in $base.0/24"
 }
 
 cmd_add() {
-  local name=${1:-}; shift || true; valid_name "$name"
+  local name=${1:-}
+  shift || true
+  valid_name "$name"
   local pub="" ip="" psk=0
   while (($#)); do case "$1" in
-    --pubkey) pub=${2:-}; shift 2;;
-    --ip) ip=${2:-}; shift 2;;
-    --psk) psk=1; shift;;
-    *) die "unknown option $1";; esac; done
+    --pubkey)
+      pub=${2:-}; shift 2
+      ;;
+    --ip)
+      ip=${2:-}; shift 2
+      ;;
+    --psk)
+      psk=1; shift
+      ;;
+    *) die "unknown option $1" ;; esac; done
   [[ -n "$ENDPOINT" ]] || die "ENDPOINT not set in $CONF_FILE"
   grep -qxF -- "$name" <<<"$(parse_peers | awk '{print $1}')" && die "peer '$name' already exists"
   [[ -n "$ip" ]] || ip=$(next_ip)
@@ -136,7 +160,10 @@ cmd_add() {
   grep -qxF -- "$ip" <<<"$(parse_peers | awk '{print $3}')" && die "$ip already in use"
 
   local priv="" presk=""
-  if [[ -z "$pub" ]]; then priv=$(wg genkey); pub=$(wg pubkey <<<"$priv"); fi
+  if [[ -z "$pub" ]]; then
+    priv=$(wg genkey)
+    pub=$(wg pubkey <<<"$priv")
+  fi
   [[ "$pub" =~ ^[A-Za-z0-9+/]{43}=$ ]] || die "invalid public key"
   grep -qxF -- "$pub" <<<"$(parse_peers | awk '{print $2}')" && die "public key already in use"
   ((psk)) && presk=$(wg genpsk)
@@ -146,10 +173,11 @@ cmd_add() {
     printf '\n# peer: %s (added %s)\n[Peer]\nPublicKey = %s\n' "$name" "$(date +%F)" "$pub"
     [[ -n "$presk" ]] && printf 'PresharedKey = %s\n' "$presk"
     printf 'AllowedIPs = %s/32\n' "$ip"
-  } >> "$SERVER_CONF"
+  } >>"$SERVER_CONF"
   apply || rollback
 
-  local spub; spub=$(wg show "$WG_IF" public-key)
+  local spub
+  spub=$(wg show "$WG_IF" public-key)
   local out="$CLIENT_DIR/$name.conf"
   mkdir -p "$CLIENT_DIR"
   {
@@ -158,23 +186,30 @@ cmd_add() {
     echo "Address = $ip/32"
     [[ -n "$DNS" ]] && echo "DNS = $DNS"
     [[ -n "$MTU" ]] && echo "MTU = $MTU"
-    echo; echo "[Peer]"
+    echo
+    echo "[Peer]"
     echo "PublicKey = $spub"
     [[ -n "$presk" ]] && echo "PresharedKey = $presk"
     echo "Endpoint = $ENDPOINT"
     echo "AllowedIPs = $CLIENT_ALLOWED_IPS"
     echo "PersistentKeepalive = $KEEPALIVE"
-  } > "$out"
+  } >"$out"
   echo "Added '$name' at $ip. Client config: $out"
   [[ -z "$priv" ]] && echo "No private key stored (you supplied --pubkey); paste the client's private key into the config."
   return 0
 }
 
 cmd_remove() {
-  local name=${1:-}; shift || true; valid_name "$name"
-  local yes=0; [[ "${1:-}" == "--yes" ]] && yes=1
+  local name=${1:-}
+  shift || true
+  valid_name "$name"
+  local yes=0
+  [[ "${1:-}" == "--yes" ]] && yes=1
   grep -qxF -- "$name" <<<"$(parse_peers | awk '{print $1}')" || die "no peer named '$name'"
-  if ((!yes)); then read -r -p "Remove peer '$name'? [y/N] " a; [[ "$a" =~ ^[Yy]$ ]] || die "aborted"; fi
+  if ((! yes)); then
+    read -r -p "Remove peer '$name'? [y/N] " a
+    [[ "$a" =~ ^[Yy]$ ]] || die "aborted"
+  fi
   backup
   # Drop the comment line plus the following [Peer] block that belongs to NAME.
   awk -v n="$name" '
@@ -188,32 +223,63 @@ cmd_remove() {
         }
         print lines[i]; i++
       }
-    }' "$SERVER_CONF" > "$SERVER_CONF.new"
-  chmod --reference="$SERVER_CONF" "$SERVER_CONF.new"; mv "$SERVER_CONF.new" "$SERVER_CONF"
+    }' "$SERVER_CONF" >"$SERVER_CONF.new"
+  chmod --reference="$SERVER_CONF" "$SERVER_CONF.new"
+  mv "$SERVER_CONF.new" "$SERVER_CONF"
   apply || rollback
   rm -f "$CLIENT_DIR/$name.conf"
   echo "Removed '$name'."
 }
 
 cmd_list() {
-  local live; live=$(wg show "$WG_IF" latest-handshakes 2>/dev/null || true)
+  local live
+  live=$(wg show "$WG_IF" latest-handshakes 2>/dev/null || true)
   printf '%-20s %-15s %s\n' NAME IP HANDSHAKE
   parse_peers | while read -r n pk ip; do
     ts=$(awk -v k="$pk" '$1==k {print $2}' <<<"$live")
-    if [[ -z "$ts" || "$ts" == 0 ]]; then h="never"; else h="$(( ($(date +%s) - ts) / 60 )) min ago"; fi
+    if [[ -z "$ts" || "$ts" == 0 ]]; then h="never"; else h="$((($(date +%s) - ts) / 60)) min ago"; fi
     printf '%-20s %-15s %s\n' "$n" "$ip" "$h"
   done
 }
 
-cmd_show() { valid_name "${1:-}"; cat "$CLIENT_DIR/$1.conf" 2>/dev/null || die "no saved config for '$1'"; }
-cmd_qr() { need qrencode; valid_name "${1:-}"; qrencode -t ansiutf8 < "$CLIENT_DIR/$1.conf" || die "no saved config for '$1'"; }
+cmd_show() {
+  valid_name "${1:-}"
+  cat "$CLIENT_DIR/$1.conf" 2>/dev/null || die "no saved config for '$1'"
+}
+cmd_qr() {
+  need qrencode
+  valid_name "${1:-}"
+  qrencode -t ansiutf8 <"$CLIENT_DIR/$1.conf" || die "no saved config for '$1'"
+}
 
 case "${1:-}" in
-  -h|--help|help|"") usage;;
-  add)    shift; preflight; cmd_add "$@";;
-  remove) shift; preflight; cmd_remove "$@";;
-  list)   shift; preflight; cmd_list;;
-  show)   shift; preflight; cmd_show "${1:-}";;
-  qr)     shift; preflight; cmd_qr "${1:-}";;
-  *) usage; exit 1;;
+-h | --help | help | "") usage ;;
+add)
+  shift
+  preflight
+  cmd_add "$@"
+  ;;
+remove)
+  shift
+  preflight
+  cmd_remove "$@"
+  ;;
+list)
+  shift
+  preflight
+  cmd_list
+  ;;
+show)
+  shift
+  preflight
+  cmd_show "${1:-}"
+  ;;
+qr)
+  shift
+  preflight
+  cmd_qr "${1:-}"
+  ;;
+*)
+  usage; exit 1
+  ;;
 esac

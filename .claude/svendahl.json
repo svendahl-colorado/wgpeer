@@ -2,6 +2,7 @@
   "$comment": "svendahl project settings (rule 03-85). stopChecks run at the end of a turn when files changed, after the user approved them with hooks/approve.js; a change here needs a new approval. Each command is an argument array run without a shell from the project root. Same checks as CI (.github/workflows/ci.yml).",
   "stopChecks": [
     { "name": "lint", "command": ["shellcheck", "-x", "--severity=warning", "wgpeer"], "timeoutSeconds": 60 },
+    { "name": "format", "command": ["shfmt", "-d", "-i", "2", "wgpeer"], "timeoutSeconds": 60 },
     { "name": "syntax", "command": ["bash", "-n", "wgpeer"], "timeoutSeconds": 60 }
   ]
 }

@@ -6,7 +6,7 @@
 bats_require_minimum_version 1.14.0
 
 setup() {
-  WGPEER="$BATS_TEST_DIRNAME/../wgpeer"
+  WGPEER="${WGPEER_BIN:-$BATS_TEST_DIRNAME/../wgpeer}"
   export PATH="$BATS_TEST_DIRNAME/stubs:$PATH"
   export WG_STUB_LOG="$BATS_TEST_TMPDIR/wg.log"
   WG_DIR="$BATS_TEST_TMPDIR/wireguard"
@@ -189,4 +189,168 @@ assert_ip_refused() { # IP: add must fail and leave wg0.conf and the interface a
   [ "$status" -eq 0 ]
   [ "$(stat -c '%a' "$WG_DIR/clients/carol.conf")" = 600 ]
   [ "$(stat -c '%a' "$WG_DIR/clients")" = 700 ]
+}
+
+assert_add_refused() { # ARGS...: add must fail and leave wg0.conf and the interface alone
+  local before
+  before=$(conf_hash)
+  run ! "$WGPEER" add "$@"
+  add_output=$output
+  [ "$(conf_hash)" = "$before" ]
+  run ! grep -q syncconf "$WG_STUB_LOG"
+}
+
+many_peers() { # COUNT: append COUNT peer blocks with distinct names, keys and addresses
+  awk -v n="$1" 'BEGIN { for (i = 1; i <= n; i++)
+    printf "\n# peer: bulk%d\n[Peer]\nPublicKey = KEY%040d=\nAllowedIPs = 10.9.%d.%d/32\n", i, i, int(i / 250), i % 250 }' >>"$SERVER_CONF"
+}
+
+@test "ac01: a name with a space is refused" {
+  assert_add_refused 'bad name' --pubkey "$(key B)"
+}
+
+@test "ac01: a name longer than 32 characters is refused" {
+  assert_add_refused abcdefghijklmnopqrstuvwxyz1234567 --pubkey "$(key B)"
+}
+
+@test "ac01: a name with a slash is refused" {
+  assert_add_refused ../etc --pubkey "$(key B)"
+}
+
+@test "ac01: an empty name is refused" {
+  assert_add_refused ''
+}
+
+@test "ac02: a duplicate name is refused" {
+  add_peer alice 10.6.0.2 "$(key A)"
+  assert_add_refused alice --pubkey "$(key B)"
+}
+
+@test "ac02: a duplicate address is refused" {
+  add_peer alice 10.6.0.2 "$(key A)"
+  assert_add_refused bob --pubkey "$(key B)" --ip 10.6.0.2
+}
+
+@test "ac02: a duplicate public key is refused" {
+  add_peer alice 10.6.0.2 "$(key A)"
+  assert_add_refused bob --pubkey "$(key A)"
+}
+
+@test "ac02: a duplicate name starting with a dash is refused" {
+  add_peer -v 10.6.0.2 "$(key A)"
+  assert_add_refused -v --pubkey "$(key B)"
+}
+
+@test "ac02: a name with a dot is matched literally, not as a pattern" {
+  add_peer axb 10.6.0.2 "$(key A)"
+  run "$WGPEER" add a.b --pubkey "$(key B)"
+  [ "$status" -eq 0 ]
+}
+
+@test "ac02: a duplicate name is found in a very large peer list" {
+  add_peer alice 10.6.0.2 "$(key A)"
+  many_peers 20000
+  assert_add_refused alice --pubkey "$(key B)" --ip 10.6.0.3
+}
+
+@test "ac03: without --ip the lowest free address is used" {
+  add_peer alice 10.6.0.2 "$(key A)"
+  add_peer carol 10.6.0.4 "$(key C)"
+  run "$WGPEER" add bob --pubkey "$(key B)"
+  [ "$status" -eq 0 ]
+  grep -A3 '# peer: bob' "$SERVER_CONF" | grep -qx 'AllowedIPs = 10.6.0.3/32'
+}
+
+@test "ac03: a server prefix other than /24 is refused" {
+  sed -i 's#10.6.0.1/24#10.6.0.1/16#' "$SERVER_CONF"
+  assert_add_refused bob --pubkey "$(key B)"
+  [[ "$add_output" == *"/24"* ]]
+}
+
+@test "ac05: the client config has mode 600, address, endpoint and server key" {
+  run "$WGPEER" add bob
+  [ "$status" -eq 0 ]
+  local out="$WG_DIR/clients/bob.conf"
+  [ "$(stat -c '%a' "$out")" = 600 ]
+  grep -qx 'Address = 10.6.0.2/32' "$out"
+  grep -qx 'Endpoint = vpn.example.test:51820' "$out"
+  grep -qx "PublicKey = $(key S)" "$out"
+}
+
+@test "ac06: with --pubkey no private key is stored on the server" {
+  run "$WGPEER" add bob --pubkey "$(key B)"
+  [ "$status" -eq 0 ]
+  grep -qx 'PrivateKey = <PASTE CLIENT PRIVATE KEY>' "$WG_DIR/clients/bob.conf"
+  run ! grep -q 'wg genkey' "$WG_STUB_LOG"
+}
+
+@test "ac07: answering no removes nothing" {
+  add_peer alice 10.6.0.2 "$(key A)"
+  local before
+  before=$(conf_hash)
+  run ! "$WGPEER" remove alice <<<n
+  [ "$(conf_hash)" = "$before" ]
+}
+
+@test "ac07: answering yes removes only that peer and its client config, and applies" {
+  add_peer alice 10.6.0.2 "$(key A)"
+  add_peer carol 10.6.0.4 "$(key C)"
+  mkdir -p "$WG_DIR/clients"
+  echo a >"$WG_DIR/clients/alice.conf"
+  echo c >"$WG_DIR/clients/carol.conf"
+  run "$WGPEER" remove alice <<<y
+  [ "$status" -eq 0 ]
+  run ! grep -q 'alice' "$SERVER_CONF"
+  grep -qx '# peer: carol (added 2026-01-01)' "$SERVER_CONF"
+  grep -qx 'AllowedIPs = 10.6.0.4/32' "$SERVER_CONF"
+  [ ! -e "$WG_DIR/clients/alice.conf" ]
+  [ -e "$WG_DIR/clients/carol.conf" ]
+  grep -q '^wg syncconf' "$WG_STUB_LOG"
+}
+
+@test "ac08: SaveConfig = true refuses add, remove, list, show and qr" {
+  echo 'SaveConfig = true' >>"$SERVER_CONF"
+  run ! "$WGPEER" add bob --pubkey "$(key B)"
+  run ! "$WGPEER" remove bob --yes
+  run ! "$WGPEER" list
+  run ! "$WGPEER" show bob
+  run ! "$WGPEER" qr bob
+  [[ "$output" == *"SaveConfig"* ]]
+}
+
+@test "ac08: a user other than root is refused" {
+  local dir
+  dir=$(mktemp -d)
+  cp "$WGPEER" "$dir/wgpeer"
+  cp "$WGPEER_CONF" "$dir/wgpeer.conf"
+  chmod 755 "$dir" "$dir/wgpeer"
+  chmod 644 "$dir/wgpeer.conf"
+  WGPEER_CONF="$dir/wgpeer.conf" run ! setpriv --reuid=65534 --regid=65534 --clear-groups "$dir/wgpeer" list
+  rm -rf "$dir"
+  [[ "$output" == *"run as root"* ]]
+}
+
+@test "ac10: a failing wg-quick strip counts as a failed apply and is rolled back" {
+  local before
+  before=$(conf_hash)
+  WG_STUB_FAIL_STRIP=1 run ! "$WGPEER" add bob --pubkey "$(key B)"
+  [ "$(conf_hash)" = "$before" ]
+  run ! grep -q '^wg syncconf' "$WG_STUB_LOG"
+}
+
+@test "ac12: remove of a missing peer fails and changes nothing" {
+  add_peer alice 10.6.0.2 "$(key A)"
+  local before
+  before=$(conf_hash)
+  run ! "$WGPEER" remove bob --yes
+  [ "$(conf_hash)" = "$before" ]
+  run ! grep -q syncconf "$WG_STUB_LOG"
+}
+
+@test "ac12: remove of a.b does not match a peer named axb" {
+  add_peer axb 10.6.0.2 "$(key A)"
+  local before
+  before=$(conf_hash)
+  run ! "$WGPEER" remove a.b --yes
+  [ "$(conf_hash)" = "$before" ]
 }
