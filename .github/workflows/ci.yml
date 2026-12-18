@@ -18,6 +18,9 @@ env:
   SHELLCHECK_VERSION: v0.12.0
   # sha256 of shellcheck-v0.12.0.linux.x86_64.tar.xz, from the GitHub release asset digest.
   SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+  SHFMT_VERSION: v3.15.0
+  # sha256 of shfmt_v3.15.0_linux_amd64, from the GitHub release asset digest.
+  SHFMT_SHA256: f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41
   BATS_VERSION: v1.14.0
   # Commit the signed, annotated tag bats-core v1.14.0 points to.
   BATS_COMMIT: eb7f42f8d608ac693d7a4b67474f6714ea68cfc5
@@ -40,6 +43,14 @@ jobs:
           echo "$RUNNER_TEMP/shellcheck-${SHELLCHECK_VERSION}" >> "$GITHUB_PATH"
       - name: ShellCheck (warnings and errors fail the build)
         run: shellcheck --version && shellcheck -x --severity=warning wgpeer test/stubs/*
+      - name: Install pinned shfmt
+        run: |
+          curl -fsSL --retry 3 --max-time 60 -o "$RUNNER_TEMP/shfmt" \
+            "https://github.com/mvdan/sh/releases/download/${SHFMT_VERSION}/shfmt_${SHFMT_VERSION}_linux_amd64"
+          echo "${SHFMT_SHA256}  $RUNNER_TEMP/shfmt" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/shfmt"
+      - name: shfmt (formatting differences fail the build)
+        run: '"$RUNNER_TEMP/shfmt" -d -i 2 wgpeer'
       - name: Bash syntax check
         run: bash -n wgpeer
 
