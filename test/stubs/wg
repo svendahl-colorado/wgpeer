@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Test stub for wg(8): fixed keys, no real interface. Logs each call to
-# $WG_STUB_LOG; `syncconf` fails when WG_STUB_FAIL_SYNC=1.
+# $WG_STUB_LOG; `syncconf` fails when WG_STUB_FAIL_SYNC=1 and, when
+# WG_STUB_DELETE_BACKUPS is set, first deletes that directory's backups.
 set -euo pipefail
 echo "wg $*" >>"${WG_STUB_LOG:-/dev/null}"
 case "${1:-}" in
@@ -17,6 +18,10 @@ case "${1:-}" in
     esac
     ;;
   syncconf)
+    # WG_STUB_DELETE_BACKUPS=DIR removes DIR's backups, to test a failed restore.
+    if [[ -n "${WG_STUB_DELETE_BACKUPS:-}" ]]; then
+      rm -f -- "$WG_STUB_DELETE_BACKUPS"/wg0.conf.bak-*
+    fi
     [[ "${WG_STUB_FAIL_SYNC:-0}" == 1 ]] && exit 1
     exit 0
     ;;

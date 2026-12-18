@@ -92,12 +92,23 @@ assert_ip_refused() { # IP: add must fail and leave wg0.conf and the interface a
   [ -f "$WG_DIR/clients/alice.conf" ]
 }
 
-@test "ac10: add restores the backup and exits non-zero when apply fails" {
+@test "ac04: add restores the backup and exits non-zero when apply fails" {
   local before
   before=$(conf_hash)
   WG_STUB_FAIL_SYNC=1 run ! "$WGPEER" add bob --pubkey "$(key B)"
   [ "$(conf_hash)" = "$before" ]
   [ ! -e "$WG_DIR/clients/bob.conf" ]
+}
+
+@test "ac10: after restoring, rollback applies the restored config again" {
+  WG_STUB_FAIL_SYNC=1 run ! "$WGPEER" add bob --pubkey "$(key B)"
+  [ "$(grep -c syncconf "$WG_STUB_LOG")" -eq 2 ]
+  [[ "$output" == *"re-apply failed"* ]]
+}
+
+@test "ac10: a failed restore says to restore by hand and names the backup" {
+  WG_STUB_FAIL_SYNC=1 WG_STUB_DELETE_BACKUPS="$WG_DIR" run ! "$WGPEER" add bob --pubkey "$(key B)"
+  [[ "$output" == *"restore $SERVER_CONF by hand from $WG_DIR/wg0.conf.bak-"* ]]
 }
 
 @test "ac11_t01: a config file not owned by root is refused" {
@@ -116,6 +127,23 @@ assert_ip_refused() { # IP: add must fail and leave wg0.conf and the interface a
   chmod 646 "$WGPEER_CONF"
   run ! "$WGPEER" list
   [[ "$output" == *"writable"* ]]
+}
+
+@test "ac11_t01: a symlink to a config file not owned by root is refused" {
+  local target="$BATS_TEST_TMPDIR/user.conf"
+  cp "$WGPEER_CONF" "$target"
+  chown 65534 "$target"
+  ln -sf "$target" "$WGPEER_CONF"
+  run ! "$WGPEER" list
+  [[ "$output" == *"owned by root"* ]]
+}
+
+@test "ac11: a symlink to a root-owned, mode 644 config file is accepted" {
+  local target="$BATS_TEST_TMPDIR/real.conf"
+  mv "$WGPEER_CONF" "$target"
+  ln -s "$target" "$WGPEER_CONF"
+  run "$WGPEER" list
+  [ "$status" -eq 0 ]
 }
 
 @test "ac11: a root-owned, mode 644 config file is accepted" {
