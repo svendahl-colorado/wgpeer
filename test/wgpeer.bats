@@ -106,6 +106,14 @@ assert_ip_refused() { # IP: add must fail and leave wg0.conf and the interface a
   [[ "$output" == *"re-apply failed"* ]]
 }
 
+@test "ac10: a successful re-apply is reported and the file is restored" {
+  local before
+  before=$(conf_hash)
+  WG_STUB_FAIL_SYNC=first run ! "$WGPEER" add bob --pubkey "$(key B)"
+  [ "$(conf_hash)" = "$before" ]
+  [[ "$output" == *"and re-applied it"* ]]
+}
+
 @test "ac10: a failed restore says to restore by hand and names the backup" {
   WG_STUB_FAIL_SYNC=1 WG_STUB_DELETE_BACKUPS="$WG_DIR" run ! "$WGPEER" add bob --pubkey "$(key B)"
   [[ "$output" == *"restore $SERVER_CONF by hand from $WG_DIR/wg0.conf.bak-"* ]]
@@ -159,6 +167,21 @@ assert_ip_refused() { # IP: add must fail and leave wg0.conf and the interface a
   backup=$(find "$WG_DIR" -maxdepth 1 -name 'wg0.conf.bak-*' | head -n 1)
   [ -n "$backup" ]
   [ "$(stat -c '%a' "$backup")" = 600 ]
+}
+
+@test "t01: a config path that is not a regular file is refused without hanging" {
+  rm "$WGPEER_CONF"
+  mkfifo -m 644 "$WGPEER_CONF"
+  run ! timeout 5 "$WGPEER" list
+  [[ "$output" == *"not a regular file"* ]]
+}
+
+@test "t03: a umask set in the config file cannot loosen new key files" {
+  echo "umask 022" >>"$WGPEER_CONF"
+  run "$WGPEER" add carol
+  [ "$status" -eq 0 ]
+  [ "$(stat -c '%a' "$WG_DIR/clients/carol.conf")" = 600 ]
+  [ "$(stat -c '%a' "$WG_DIR/clients")" = 700 ]
 }
 
 @test "t03: generated client config is mode 600 in a mode 700 directory" {
