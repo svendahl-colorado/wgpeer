@@ -84,14 +84,14 @@ cmd_add() {
     --psk) psk=1; shift;;
     *) die "unknown option $1";; esac; done
   [[ -n "$ENDPOINT" ]] || die "ENDPOINT not set in $CONF_FILE"
-  parse_peers | awk '{print $1}' | grep -qx "$name" && die "peer '$name' already exists"
+  grep -qx -- "$name" <<<"$(parse_peers | awk '{print $1}')" && die "peer '$name' already exists"
   [[ -n "$ip" ]] || ip=$(next_ip)
-  parse_peers | awk '{print $3}' | grep -qx "$ip" && die "$ip already in use"
+  grep -qx -- "$ip" <<<"$(parse_peers | awk '{print $3}')" && die "$ip already in use"
 
   local priv="" presk=""
   if [[ -z "$pub" ]]; then priv=$(wg genkey); pub=$(wg pubkey <<<"$priv"); fi
   [[ "$pub" =~ ^[A-Za-z0-9+/]{43}=$ ]] || die "invalid public key"
-  parse_peers | awk '{print $2}' | grep -qxF "$pub" && die "public key already in use"
+  grep -qxF -- "$pub" <<<"$(parse_peers | awk '{print $2}')" && die "public key already in use"
   ((psk)) && presk=$(wg genpsk)
 
   backup
@@ -126,7 +126,7 @@ cmd_add() {
 cmd_remove() {
   local name=${1:-}; shift || true; valid_name "$name"
   local yes=0; [[ "${1:-}" == "--yes" ]] && yes=1
-  parse_peers | awk '{print $1}' | grep -qx "$name" || die "no peer named '$name'"
+  grep -qx -- "$name" <<<"$(parse_peers | awk '{print $1}')" || die "no peer named '$name'"
   if ((!yes)); then read -r -p "Remove peer '$name'? [y/N] " a; [[ "$a" =~ ^[Yy]$ ]] || die "aborted"; fi
   backup
   # Drop the comment line plus the following [Peer] block that belongs to NAME.
