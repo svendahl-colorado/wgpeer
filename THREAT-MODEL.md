@@ -43,9 +43,9 @@ config only; the timestamped `wg0.conf.bak-*` copies keep old preshared keys).
 
 | ID | Threat | STRIDE | Controls | Tests |
 |---|---|---|---|---|
-| T01 | A writable `/etc/wgpeer.conf` gives a local user code execution as root | E, T | README install step uses `install -m 644` as root; no check in the script | none yet (`test_t01_...`) |
-| T02 | An unvalidated `--ip` corrupts `wg0.conf` and drops every peer | T, D | duplicate check only; backup before the edit; rollback on a failed apply in `add` | none yet (`test_t02_...`) |
-| T03 | Private and preshared keys stay readable on disk (client configs, `*.bak-*` copies) | I | `umask 077` on client configs; `cp -p` keeps the server file's mode on backups; README prefers `--pubkey` | none yet (`test_t03_...`) |
+| T01 | A writable `/etc/wgpeer.conf` gives a local user code execution as root | E, T | README install step uses `install -m 644` as root; the script refuses to source a config file that is not owned by root or is writable by group or others (AC-11) | `ac11_t01: ...` (3 tests) in `test/wgpeer.bats` |
+| T02 | An unvalidated `--ip` corrupts `wg0.conf` and drops every peer | T, D | `valid_ip`: a host address 2 to 254 in the server's /24, no leading zeros, not the server's own address (AC-09); literal duplicate checks; backup before the edit; `rollback` on a failed apply in `add` and `remove` (AC-04, AC-10) | `ac09_t02: ...` (9 tests) in `test/wgpeer.bats` |
+| T03 | Private and preshared keys stay readable on disk (client configs, `*.bak-*` copies) | I | script-wide `umask 077`; backups are made owner-only whatever the server file's mode; README prefers `--pubkey` | `t03: ...` (2 tests) in `test/wgpeer.bats` |
 
 ## 4. ASVS 5.0.0 Level 3 decisions
 
@@ -55,7 +55,7 @@ items in, to be listed by the first `review project`.
 ## 5. Did we do a good enough job?
 
 - Reviewed: not yet (approver Steven Lindahl; a fresh-context reviewer).
-- Every ID has a passing test: no; T01 to T03 have no tests yet (bats-core, 03-71).
+- Every ID has a passing test: yes (`test/wgpeer.bats`, 2026-12-17).
 
 ## Known limits (accepted)
 
