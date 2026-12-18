@@ -6,8 +6,7 @@
 
 | Rule ID | What is waived | Reason | Compensating control | Approved by | Approved on | Expires | Status |
 |---|---|---|---|---|---|---|---|
-
-No waivers yet.
+| 03-72 | `wgpeer` stays a bash script past about 200 lines (215 now, about 237 after shfmt) | The growth is input checks, rollback and formatting; the script has no data structures, and every target server already has bash and wireguard-tools | ShellCheck (warnings fail CI), a bats suite run as root in CI, and a fresh-context review of every PR | Steven Lindahl | 2026-12-17 | 2027-03-31 (next quarterly review) | open |
 
 ## Notes
 - A vulnerability exception (05 section 2) is a waiver too: record it here with the advisory ID.

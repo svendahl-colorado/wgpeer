@@ -15,13 +15,17 @@ CLIENT_ALLOWED_IPS="0.0.0.0/0, ::/0"
 KEEPALIVE=25
 MTU=""                 # optional, e.g. 1280 for restrictive networks
 # The config file is sourced as root, so only root may be able to change it (T01).
+# Open it once and check and load that same open file, so it can't be swapped
+# between the check and the load.
 if [[ -e "$CONF_FILE" ]]; then
-  read -r conf_uid conf_mode < <(stat -c '%u %a' -- "$CONF_FILE") || true
+  exec {conf_fd}<"$CONF_FILE" || die "cannot open $CONF_FILE"
+  read -r conf_uid conf_mode < <(stat -L -c '%u %a' "/proc/self/fd/$conf_fd") || true
   [[ "${conf_uid:-}" == 0 ]] || die "$CONF_FILE must be owned by root"
   [[ "${conf_mode:-}" =~ ^[0-7]+$ ]] && (( (8#$conf_mode & 8#022) == 0 )) ||
     die "$CONF_FILE must not be writable by group or others"
   # shellcheck disable=SC1090
-  source "$CONF_FILE"
+  source "/proc/self/fd/$conf_fd"
+  exec {conf_fd}<&-
 fi
 
 SERVER_CONF="$WG_DIR/$WG_IF.conf"
@@ -64,10 +68,15 @@ backup() {
   chmod go-rwx "$BACKUP"
 }
 
-# Restores the backup taken before this edit and stops (AC-04, AC-10).
+# Restores the backup taken before this edit, applies it again so the interface
+# matches the file, and stops (AC-04, AC-10).
 rollback() {
-  cp -p "$BACKUP" "$SERVER_CONF"
-  die "apply failed; restored $SERVER_CONF from $BACKUP"
+  cp -p "$BACKUP" "$SERVER_CONF" ||
+    die "apply failed and the restore failed; restore $SERVER_CONF by hand from $BACKUP"
+  if apply; then
+    die "apply failed; restored $SERVER_CONF from $BACKUP and re-applied it"
+  fi
+  die "apply failed; restored $SERVER_CONF from $BACKUP, but re-apply failed: check 'wg show $WG_IF'"
 }
 
 # Accepts only a host address in the server's /24: no leading zeros, host part
@@ -138,7 +147,7 @@ cmd_add() {
 
   local spub; spub=$(wg show "$WG_IF" public-key)
   local out="$CLIENT_DIR/$name.conf"
-  umask 077; mkdir -p "$CLIENT_DIR"
+  mkdir -p "$CLIENT_DIR"
   {
     echo "[Interface]"
     echo "PrivateKey = ${priv:-<PASTE CLIENT PRIVATE KEY>}"
