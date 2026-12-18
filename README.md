@@ -4,6 +4,18 @@ One-command peer management for a [`wg-quick`](https://www.wireguard.com/quickst
 
 Adding a WireGuard client by hand means generating keys, picking a free address, editing `wg0.conf`, reloading, and writing a matching client config. `wgpeer` does all of it in one step.
 
+- **Profile record (00-25):** lite; impact low (checklist: 1 yes, the operator runs it by hand and a bad edit is restored from the backup; 2 to 8 no); reason: a hand-run admin tool on the operator's own server; approved by Steven Lindahl, 2026-12-17
+- **Triggers:** secrets (it generates and writes WireGuard private and preshared keys)
+- **Roles (00-27):** product owner, approver and release approver: Steven Lindahl
+
+This project follows the [svendahl](AGENTS.md) process at the Lite profile; this README is its spec and design.
+
+## Problem
+
+- **Who:** the admin of a small `wg-quick` WireGuard server who adds and removes client devices.
+- **Evidence:** each manual add takes several error-prone steps (keys, a free address, editing `wg0.conf`, reload, the client config); a missing `Address` line or a wrong endpoint leaves a client that handshakes but passes no traffic.
+- **Cost of not solving it:** broken client configs and live-server edits that can drop existing sessions.
+
 ```console
 # wgpeer add alice                 # keys, next free IP, server config, live reload, client config
 # wgpeer add pc --pubkey <KEY>     # client generated its own key (preferred)
@@ -51,6 +63,34 @@ Requires bash, `wireguard-tools` and root. `qrencode` is optional.
 - Without `--pubkey` the client's private key briefly exists on the server and stays in the saved client config. Prefer `--pubkey` with a key generated on the client device.
 - Use the exact endpoint name that resolves publicly. A server's own hostname often is not a public DNS record.
 - Remember that a client config needs its `Address` line. A client with no address still completes the handshake but cannot pass traffic.
+
+## Acceptance criteria
+
+Each AC has a source: `<product owner> (YYYY-MM-DD)` | `inferred by <agent>` | `external (URL)`. An inferred AC is not built on until the product owner confirms it (01-21, 01-23). Each AC gets a test that names it (02-04); none exist yet.
+
+| ID | Criterion (EARS) | Source | Test |
+|---|---|---|---|
+| AC-01 | When `add NAME` is run with a name that does not match `[A-Za-z0-9._-]{1,32}`, wgpeer shall refuse and change nothing. | Steven Lindahl (2026-12-17) | none yet |
+| AC-02 | When `add` is given a name, address or public key already in the server config, wgpeer shall refuse and change nothing. | Steven Lindahl (2026-12-17) | none yet |
+| AC-03 | When `add` is run without `--ip`, wgpeer shall pick the lowest free host address in the server's `/24`, and shall refuse any other prefix length. | Steven Lindahl (2026-12-17) | none yet |
+| AC-04 | When `add` changes the server config, wgpeer shall back it up first and apply it with `wg syncconf`; if applying fails, it shall restore the backup and exit non-zero. | Steven Lindahl (2026-12-17) | none yet |
+| AC-05 | When `add` finishes, wgpeer shall write `CLIENT_DIR/NAME.conf` with mode 600, including the `Address`, `Endpoint` and server public key. | Steven Lindahl (2026-12-17) | none yet |
+| AC-06 | When `add` is given `--pubkey`, wgpeer shall store no private key on the server. | Steven Lindahl (2026-12-17) | none yet |
+| AC-07 | When `remove NAME` is run without `--yes`, wgpeer shall ask for confirmation; on yes it shall remove only that peer's block and its saved client config, and apply live. | Steven Lindahl (2026-12-17) | none yet |
+| AC-08 | While the server config sets `SaveConfig = true`, or wgpeer is not run as root, wgpeer shall refuse to run `add`, `remove`, `list`, `show` or `qr`. | Steven Lindahl (2026-12-17) | none yet |
+| AC-09 | When `add` is given an `--ip` that is not a host address (2 to 254) in the server's `/24`, or is the server's own address, wgpeer shall refuse and change nothing. | Steven Lindahl (2026-12-17) | none yet |
+| AC-10 | When `remove` changes the server config and applying it fails, wgpeer shall restore the backup and exit non-zero. | Steven Lindahl (2026-12-17) | none yet |
+| AC-11 | If the config file (`/etc/wgpeer.conf` or `$WGPEER_CONF`) is not owned by root, or is writable by group or others, wgpeer shall refuse to load it and exit non-zero. | Steven Lindahl (2026-12-17) | none yet |
+
+## Dependencies
+
+- **bash**: the script language; present on every target server.
+- **wireguard-tools** (`wg`, `wg-quick`): the official WireGuard tools; the only way to generate keys and apply config live.
+- **qrencode** (optional): only for `wgpeer qr`.
+
+## Security
+
+Trigger `secrets`: the one-page threat model is [THREAT-MODEL.md](THREAT-MODEL.md). Secrets live in `/etc/wireguard/wg0.conf` (the server key and preshared keys) and, when `add` runs without `--pubkey`, in `/etc/wireguard/clients/NAME.conf` (the client private key); both are readable by root only.
 
 ## Status
 

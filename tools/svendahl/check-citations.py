@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Citation check (svendahl core/01-planning.md section 3, rule 01-07).
+
+Downloads each cited page's RAW text and searches it for the exact quote. A fetch tool's
+summary never counts as evidence: summaries misreported quotes three times on 2026-12-04.
+
+Usage:
+  python -I check-citations.py --plan <plan.md> [--cache <dir>] [--out <dir>]
+      Checks every "URL | exact quote" line in the plan (a leading "- " or "* " is allowed).
+      When every line is FOUND (and there is at least one), writes the evidence file
+      <out>/<sha256>.json that the planning gate (hooks/require-sources-checked.js) needs for
+      "Citation check: pass". The hash is SHA-256 of the plan text normalised as in
+      plan_hash() below; any later change to the plan needs a new run.
+      Defaults: --out $SVENDAHL_CITATIONS_DIR or ~/.claude/svendahl/citations;
+      --cache ~/.claude/svendahl/cite-cache.
+  python -I check-citations.py <cache-dir> <list-file>
+      The older form: one "URL | exact quote" per line; lines starting with # are skipped.
+      Writes no evidence file.
+  python -I check-citations.py --hash <plan.md>
+      Prints the plan hash (used by the hook's tests).
+
+Output: FOUND / MISSING / COULD NOT LOAD per line, with the HTTP status. COULD NOT LOAD (status
+000 or 4xx/5xx) means unverified: remove the line or mark the claim unverified; never retry
+with browser-like headers. Text is normalised before matching (HTML tags and entities stripped,
+PDFs via pdftotext, curly quotes and dashes folded, whitespace collapsed, case ignored). PDF
+text laid out in columns can split a sentence; search a shorter part and read the context
+before calling it missing.
+
+The evidence file shows that the tool ran on this plan text and found every quote. It is not
+proof against someone who writes the file by hand; see hooks/README.md.
+
+Needs: curl, and pdftotext for PDFs. Author: Steven Lindahl, 2026-12-04; --plan mode 2026-12-08.
+"""
+
+import datetime
+import hashlib
+import html
+import json
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+
+FOLD = {
+    "’": "'", "‘": "'", "“": '"', "”": '"',
+    "–": "-", "—": "-", " ": " ",
+}
+CITE_LINE = re.compile(r"^\s*(?:[-*]\s+)?(https?://\S+) \| (.+?)\s*$")
+
+
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKC", html.unescape(s))
+    for a, b in FOLD.items():
+        s = s.replace(a, b)
+    s = re.sub(r"-\s*\n\s*", "-", s)
+    return re.sub(r"\s+", " ", s).lower()
+
+
+def plan_hash(text: str) -> str:
+    """SHA-256 of the plan, normalised exactly as the hook does: no byte-order mark, LF line
+    ends, no trailing spaces or tabs on any line, no leading or trailing newlines."""
+    text = text.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n")
+    text = "\n".join(re.sub(r"[ \t]+$", "", line) for line in text.split("\n")).strip("\n")
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def page_text(cache: str, url: str) -> tuple[str, str]:
+    key = hashlib.md5(url.encode()).hexdigest()[:10]
+    raw, txt = os.path.join(cache, key + ".raw"), os.path.join(cache, key + ".txt")
+    if not os.path.exists(txt):
+        r = subprocess.run(
+            ["curl", "-sL", "--max-time", "40", "-o", raw, "-w", "%{http_code}", url],
+            capture_output=True, text=True, check=False,
+        )
+        data = open(raw, "rb").read() if os.path.exists(raw) else b""
+        if data[:4] == b"%PDF":
+            subprocess.run(["pdftotext", raw, txt], check=False)
+            if not os.path.exists(txt):
+                open(txt, "w", encoding="utf-8").close()
+        else:
+            t = data.decode("utf-8", "replace")
+            t = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", t)
+            t = re.sub(r"<[^>]+>", " ", t)
+            with open(txt, "w", encoding="utf-8") as f:
+                f.write(t)
+        with open(txt + ".code", "w", encoding="utf-8") as f:
+            f.write(r.stdout)
+    with open(txt, encoding="utf-8", errors="replace") as f, open(txt + ".code", encoding="utf-8") as c:
+        return f.read(), c.read()
+
+
+def check(cache: str, cites: list[tuple[str, str]]) -> dict:
+    os.makedirs(cache, exist_ok=True)
+    counts = {"checked": 0, "found": 0, "missing": 0, "could_not_load": 0}
+    for url, quote in cites:
+        text, code = page_text(cache, url)
+        counts["checked"] += 1
+        if norm(quote) in norm(text):
+            verdict = "FOUND"
+            counts["found"] += 1
+        elif not code.startswith(("2", "3")):
+            verdict = "COULD NOT LOAD"
+            counts["could_not_load"] += 1
+        else:
+            verdict = "MISSING"
+            counts["missing"] += 1
+        print(f"{verdict:<14} [{code}] {url} :: {quote}")
+    return counts
+
+
+def arg(name: str, default: str = "") -> str:
+    if name in sys.argv:
+        i = sys.argv.index(name)
+        if i + 1 < len(sys.argv):
+            return sys.argv[i + 1]
+        sys.exit(f"{name} needs a value")
+    return default
+
+
+def read_text(path: str) -> str:
+    with open(path, encoding="utf-8-sig") as f:
+        return f.read()
+
+
+def main() -> int:
+    home = os.path.join(os.path.expanduser("~"), ".claude", "svendahl")
+    if "--hash" in sys.argv:
+        print(plan_hash(read_text(arg("--hash"))))
+        return 0
+    if "--plan" in sys.argv:
+        plan_file = arg("--plan")
+        out = arg("--out", os.environ.get("SVENDAHL_CITATIONS_DIR") or os.path.join(home, "citations"))
+        cache = arg("--cache", os.path.join(home, "cite-cache"))
+        text = read_text(plan_file)
+        cites = [(m.group(1), m.group(2)) for m in map(CITE_LINE.match, text.splitlines()) if m]
+        if not cites:
+            print("no 'URL | exact quote' lines in the plan; nothing to check, no evidence written")
+            return 1
+        counts = check(cache, cites)
+        print(f"checked {counts['checked']}, found {counts['found']}, missing {counts['missing']}, "
+              f"could not load {counts['could_not_load']}")
+        if counts["found"] != counts["checked"]:
+            print("not every quote was found: no evidence written")
+            return 1
+        h = plan_hash(text)
+        os.makedirs(out, exist_ok=True)
+        evidence = {
+            "tool": "svendahl check-citations", "version": 2, "plan_sha256": h,
+            "plan_file": os.path.abspath(plan_file),
+            "date": datetime.date.today().isoformat(), "result": "pass", **counts,
+        }
+        target = os.path.join(out, h + ".json")
+        with open(target, "w", encoding="utf-8") as f:
+            json.dump(evidence, f, indent=2)
+        print(f"evidence written: {target}")
+        return 0
+    if len(sys.argv) != 3:
+        print(__doc__)
+        return 2
+    cache, listfile = sys.argv[1], sys.argv[2]
+    cites = []
+    for line in read_text(listfile).splitlines():
+        if not line or line.startswith("#"):
+            continue
+        url, quote = line.split(" | ", 1)
+        cites.append((url.strip(), quote))
+    counts = check(cache, cites)
+    return 0 if counts["found"] == counts["checked"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
