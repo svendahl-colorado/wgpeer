@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Test stub for wg-quick(8): `strip` prints nothing; no interface is touched.
+set -euo pipefail
+echo "wg-quick $*" >>"${WG_STUB_LOG:-/dev/null}"
+exit 0

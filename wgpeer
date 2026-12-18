@@ -2,6 +2,10 @@
 # wgpeer - small peer manager for a wg-quick WireGuard server.
 # Usage: sudo wgpeer {add|remove|list|show|qr} ...   (see --help)
 set -euo pipefail
+umask 077 # every file wgpeer creates (backups, client configs) is owner-only (T03)
+
+die() { echo "wgpeer: $*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null || die "missing command: $1"; }
 
 CONF_FILE="${WGPEER_CONF:-/etc/wgpeer.conf}"
 WG_IF="wg0"; WG_DIR="/etc/wireguard"
@@ -10,14 +14,26 @@ DNS=""                 # optional, e.g. 10.6.0.1
 CLIENT_ALLOWED_IPS="0.0.0.0/0, ::/0"
 KEEPALIVE=25
 MTU=""                 # optional, e.g. 1280 for restrictive networks
-# shellcheck disable=SC1090
-[[ -r "$CONF_FILE" ]] && source "$CONF_FILE"
+# The config file is sourced as root, so only root may be able to change it (T01).
+# Open it once and check and load that same open file, so it can't be swapped
+# between the check and the load.
+if [[ -e "$CONF_FILE" ]]; then
+  # Checked before opening: opening a FIFO would block for ever.
+  [[ -f "$CONF_FILE" ]] || die "$CONF_FILE is not a regular file"
+  exec {conf_fd}<"$CONF_FILE" || die "cannot open $CONF_FILE"
+  [[ -f "/proc/self/fd/$conf_fd" ]] || die "$CONF_FILE is not a regular file"
+  read -r conf_uid conf_mode < <(stat -L -c '%u %a' "/proc/self/fd/$conf_fd") || true
+  [[ "${conf_uid:-}" == 0 ]] || die "$CONF_FILE must be owned by root"
+  [[ "${conf_mode:-}" =~ ^[0-7]+$ ]] && (( (8#$conf_mode & 8#022) == 0 )) ||
+    die "$CONF_FILE must not be writable by group or others"
+  # shellcheck disable=SC1090
+  source "/proc/self/fd/$conf_fd"
+  exec {conf_fd}<&-
+  umask 077 # again: the config must not loosen it (T03)
+fi
 
 SERVER_CONF="$WG_DIR/$WG_IF.conf"
 CLIENT_DIR="$WG_DIR/clients"
-
-die() { echo "wgpeer: $*" >&2; exit 1; }
-need() { command -v "$1" >/dev/null || die "missing command: $1"; }
 
 usage() {
 cat <<USAGE
@@ -48,7 +64,37 @@ preflight() {
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "name must match [A-Za-z0-9._-], max 32 chars"; }
 
 apply() { bash -c "wg syncconf '$WG_IF' <(wg-quick strip '$WG_IF')"; }
-backup() { cp -p "$SERVER_CONF" "$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)"; }
+
+# Backs up the server config, owner-only whatever the original's mode (T03).
+backup() {
+  BACKUP="$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)"
+  cp -p "$SERVER_CONF" "$BACKUP"
+  chmod go-rwx "$BACKUP"
+}
+
+# Restores the backup taken before this edit, applies it again so the interface
+# matches the file, and stops (AC-04, AC-10).
+rollback() {
+  cp -p "$BACKUP" "$SERVER_CONF" ||
+    die "apply failed and the restore failed; restore $SERVER_CONF by hand from $BACKUP"
+  if apply; then
+    die "apply failed; restored $SERVER_CONF from $BACKUP and re-applied it"
+  fi
+  die "apply failed; restored $SERVER_CONF from $BACKUP, but re-apply failed: check 'wg show $WG_IF'"
+}
+
+# Accepts only a host address in the server's /24: no leading zeros, host part
+# 2 to 254, not the server's own address (AC-09, T02).
+valid_ip() {
+  local ip=$1 addr host
+  [[ "$ip" =~ ^(0|[1-9][0-9]{0,2})(\.(0|[1-9][0-9]{0,2})){3}$ ]] || die "invalid address '$ip'"
+  addr=$(server_addr)
+  [[ "$addr" == */24 ]] || die "only /24 server addresses supported (found '$addr')"
+  [[ "${ip%.*}" == "${addr%.*}" ]] || die "$ip is not in the server's network ${addr%.*}.0/24"
+  host=${ip##*.}
+  ((host >= 2 && host <= 254)) || die "$ip is not a usable host address (2 to 254)"
+  [[ "$ip" != "${addr%/*}" ]] || die "$ip is the server's own address"
+}
 
 # Prints "name pubkey ip" per peer. Name comes from the '# peer: NAME' comment.
 parse_peers() {
@@ -86,6 +132,7 @@ cmd_add() {
   [[ -n "$ENDPOINT" ]] || die "ENDPOINT not set in $CONF_FILE"
   grep -qxF -- "$name" <<<"$(parse_peers | awk '{print $1}')" && die "peer '$name' already exists"
   [[ -n "$ip" ]] || ip=$(next_ip)
+  valid_ip "$ip"
   grep -qxF -- "$ip" <<<"$(parse_peers | awk '{print $3}')" && die "$ip already in use"
 
   local priv="" presk=""
@@ -100,11 +147,11 @@ cmd_add() {
     [[ -n "$presk" ]] && printf 'PresharedKey = %s\n' "$presk"
     printf 'AllowedIPs = %s/32\n' "$ip"
   } >> "$SERVER_CONF"
-  apply || { echo "apply failed; restoring backup" >&2; cp -p "$(ls -t "$SERVER_CONF".bak-* | head -1)" "$SERVER_CONF"; die "rolled back"; }
+  apply || rollback
 
   local spub; spub=$(wg show "$WG_IF" public-key)
   local out="$CLIENT_DIR/$name.conf"
-  umask 077; mkdir -p "$CLIENT_DIR"
+  mkdir -p "$CLIENT_DIR"
   {
     echo "[Interface]"
     echo "PrivateKey = ${priv:-<PASTE CLIENT PRIVATE KEY>}"
@@ -143,7 +190,7 @@ cmd_remove() {
       }
     }' "$SERVER_CONF" > "$SERVER_CONF.new"
   chmod --reference="$SERVER_CONF" "$SERVER_CONF.new"; mv "$SERVER_CONF.new" "$SERVER_CONF"
-  apply || die "apply failed; restore from $SERVER_CONF.bak-*"
+  apply || rollback
   rm -f "$CLIENT_DIR/$name.conf"
   echo "Removed '$name'."
 }
