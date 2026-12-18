@@ -18,7 +18,10 @@ MTU=""                 # optional, e.g. 1280 for restrictive networks
 # Open it once and check and load that same open file, so it can't be swapped
 # between the check and the load.
 if [[ -e "$CONF_FILE" ]]; then
+  # Checked before opening: opening a FIFO would block for ever.
+  [[ -f "$CONF_FILE" ]] || die "$CONF_FILE is not a regular file"
   exec {conf_fd}<"$CONF_FILE" || die "cannot open $CONF_FILE"
+  [[ -f "/proc/self/fd/$conf_fd" ]] || die "$CONF_FILE is not a regular file"
   read -r conf_uid conf_mode < <(stat -L -c '%u %a' "/proc/self/fd/$conf_fd") || true
   [[ "${conf_uid:-}" == 0 ]] || die "$CONF_FILE must be owned by root"
   [[ "${conf_mode:-}" =~ ^[0-7]+$ ]] && (( (8#$conf_mode & 8#022) == 0 )) ||
@@ -26,6 +29,7 @@ if [[ -e "$CONF_FILE" ]]; then
   # shellcheck disable=SC1090
   source "/proc/self/fd/$conf_fd"
   exec {conf_fd}<&-
+  umask 077 # again: the config must not loosen it (T03)
 fi
 
 SERVER_CONF="$WG_DIR/$WG_IF.conf"
