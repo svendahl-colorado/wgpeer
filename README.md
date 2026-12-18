@@ -70,23 +70,25 @@ Each AC has a source: `<product owner> (YYYY-MM-DD)` | `inferred by <agent>` | `
 
 | ID | Criterion (EARS) | Source | Test |
 |---|---|---|---|
-| AC-01 | When `add NAME` is run with a name that does not match `[A-Za-z0-9._-]{1,32}`, wgpeer shall refuse and change nothing. | Steven Lindahl (2026-12-17) | none yet |
-| AC-02 | When `add` is given a name, address or public key already in the server config, wgpeer shall refuse and change nothing. | Steven Lindahl (2026-12-17) | none yet |
-| AC-03 | When `add` is run without `--ip`, wgpeer shall pick the lowest free host address in the server's `/24`, and shall refuse any other prefix length. | Steven Lindahl (2026-12-17) | none yet |
+| AC-01 | When `add NAME` is run with a name that does not match `[A-Za-z0-9._-]{1,32}`, wgpeer shall refuse and change nothing. | Steven Lindahl (2026-12-17) | `ac01: ...` (4 tests) in `test/wgpeer.bats` |
+| AC-02 | When `add` is given a name, address or public key already in the server config, wgpeer shall refuse and change nothing. | Steven Lindahl (2026-12-17) | `ac02: ...` (6 tests) in `test/wgpeer.bats` |
+| AC-03 | When `add` is run without `--ip`, wgpeer shall pick the lowest free host address in the server's `/24`, and shall refuse any other prefix length. | Steven Lindahl (2026-12-17) | `ac03: ...` (2 tests) in `test/wgpeer.bats` |
 | AC-04 | When `add` changes the server config, wgpeer shall back it up first and apply it with `wg syncconf`; if applying fails, it shall restore the backup and exit non-zero. | Steven Lindahl (2026-12-17) | `ac04: add restores the backup...` in `test/wgpeer.bats` |
-| AC-05 | When `add` finishes, wgpeer shall write `CLIENT_DIR/NAME.conf` with mode 600, including the `Address`, `Endpoint` and server public key. | Steven Lindahl (2026-12-17) | none yet |
-| AC-06 | When `add` is given `--pubkey`, wgpeer shall store no private key on the server. | Steven Lindahl (2026-12-17) | none yet |
-| AC-07 | When `remove NAME` is run without `--yes`, wgpeer shall ask for confirmation; on yes it shall remove only that peer's block and its saved client config, and apply live. | Steven Lindahl (2026-12-17) | none yet |
-| AC-08 | While the server config sets `SaveConfig = true`, or wgpeer is not run as root, wgpeer shall refuse to run `add`, `remove`, `list`, `show` or `qr`. | Steven Lindahl (2026-12-17) | none yet |
+| AC-05 | When `add` finishes, wgpeer shall write `CLIENT_DIR/NAME.conf` with mode 600, including the `Address`, `Endpoint` and server public key. | Steven Lindahl (2026-12-17) | `ac05: the client config...` in `test/wgpeer.bats` |
+| AC-06 | When `add` is given `--pubkey`, wgpeer shall store no private key on the server. | Steven Lindahl (2026-12-17) | `ac06: with --pubkey...` in `test/wgpeer.bats` |
+| AC-07 | When `remove NAME` is run without `--yes`, wgpeer shall ask for confirmation; on yes it shall remove only that peer's block and its saved client config, and apply live. | Steven Lindahl (2026-12-17) | `ac07: ...` (2 tests) in `test/wgpeer.bats` |
+| AC-08 | While the server config sets `SaveConfig = true`, or wgpeer is not run as root, wgpeer shall refuse to run `add`, `remove`, `list`, `show` or `qr`. | Steven Lindahl (2026-12-17) | `ac08: ...` (2 tests) in `test/wgpeer.bats` |
 | AC-09 | When `add` is given an `--ip` that is not a host address (2 to 254) in the server's `/24`, or is the server's own address, wgpeer shall refuse and change nothing. | Steven Lindahl (2026-12-17) | `ac09_t02: ...` (9 tests) and `ac09: a valid --ip ...` in `test/wgpeer.bats` |
-| AC-10 | When `remove` changes the server config and applying it fails, wgpeer shall restore the backup and exit non-zero. | Steven Lindahl (2026-12-17) | `ac10: ...` (3 tests: remove rollback, re-apply, failed restore) in `test/wgpeer.bats` |
+| AC-10 | When `remove` changes the server config and applying it fails, wgpeer shall restore the backup and exit non-zero. | Steven Lindahl (2026-12-17) | `ac10: ...` (5 tests) in `test/wgpeer.bats` |
 | AC-11 | If the config file (`/etc/wgpeer.conf` or `$WGPEER_CONF`) is not owned by root, or is writable by group or others, wgpeer shall refuse to load it and exit non-zero. | Steven Lindahl (2026-12-17) | `ac11_t01: ...` (4 tests) and `ac11: ...` (2 tests) in `test/wgpeer.bats` |
+| AC-12 | When `remove NAME` names no existing peer, wgpeer shall exit non-zero and change nothing. | Steven Lindahl (2026-12-17) | `ac12: ...` (2 tests) in `test/wgpeer.bats` |
 
 ## Dependencies
 
 - **bash**: the script language; present on every target server.
 - **wireguard-tools** (`wg`, `wg-quick`): the official WireGuard tools; the only way to generate keys and apply config live.
 - **qrencode** (optional): only for `wgpeer qr`.
+- **shfmt v3.15.0** (development only): formats `wgpeer` (`shfmt -i 2`); CI fails on a difference.
 - **bats-core v1.14.0** (tests only, not needed to run wgpeer): the bash test framework the svendahl bash rules name; CI installs it from its signed git tag.
 
 ## Security
