@@ -1,9 +1,0 @@
-# Keep the SHA-pinned GitHub Actions current (svendahl 05-11, 05-18).
-version: 2
-updates:
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 3

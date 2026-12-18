@@ -1,5 +1,0 @@
-#!/usr/bin/env bash
-# Test stub for qrencode: logs the call and echoes what it was given.
-set -euo pipefail
-echo "qrencode $*" >>"${WG_STUB_LOG:-/dev/null}"
-cat
