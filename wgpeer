@@ -63,7 +63,13 @@ preflight() {
 
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "name must match [A-Za-z0-9._-], max 32 chars"; }
 
-apply() { bash -c "wg syncconf '$WG_IF' <(wg-quick strip '$WG_IF')"; }
+# Strips first, so a failing wg-quick is a failed apply, not an empty config
+# that would drop every peer (AC-04, AC-10).
+apply() {
+  local stripped
+  stripped=$(wg-quick strip "$WG_IF") || return 1
+  wg syncconf "$WG_IF" <(printf '%s\n' "$stripped")
+}
 
 # Backs up the server config, owner-only whatever the original's mode (T03).
 backup() {
