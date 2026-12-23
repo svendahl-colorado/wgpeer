@@ -124,3 +124,11 @@ setup() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"invalid --ip"* ]]
 }
+
+@test "T02: a relative WGPEER_CONF path is refused" {
+  cd "$BATS_TEST_TMPDIR"
+  export WGPEER_CONF="wgpeer.conf"
+  run "$WGPEER" list
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"must be an absolute path"* ]]
+}

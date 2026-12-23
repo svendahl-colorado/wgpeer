@@ -21,7 +21,6 @@ setup_wg() {
   mkdir -p "$STUB_STATE" "$WG_DIR" "$BIN"
   cp "$BATS_TEST_DIRNAME"/stubs/* "$BIN"/
   chmod 755 "$BIN"/*
-  export STUB_WG_DIR="$WG_DIR"
   export WGPEER_CONF="$BATS_TEST_TMPDIR/wgpeer.conf"
   export PATH="$BIN:/usr/sbin:/usr/bin:/sbin:/bin"
   SERVER_CONF="$WG_DIR/wg0.conf"

@@ -63,3 +63,17 @@ setup() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"re-applying it also failed"* ]]
 }
+
+@test "AC-11, T03: apply strips the server config wgpeer edited, wherever WG_DIR is" {
+  run "$WGPEER" add alice
+  [ "$status" -eq 0 ]
+  grep -qx "wg-quick strip $SERVER_CONF" "$STUB_STATE/calls"
+}
+
+@test "T03: an empty stripped config is never applied" {
+  touch "$STUB_STATE/strip_empty"
+  run "$WGPEER" add alice
+  [ "$status" -eq 1 ]
+  run grep -c "wg syncconf" "$STUB_STATE/calls"
+  [ "$output" = "0" ]
+}

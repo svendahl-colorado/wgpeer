@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Test stub for wg-quick(8): only `strip`, which prints the config without wg-quick-only keys.
+# Test stub for wg-quick(8): only `strip`. Like the real tool, a bare interface name means
+# /etc/wireguard/NAME.conf and anything with a slash is a path to the config file.
 set -euo pipefail
 echo "wg-quick $*" >>"${STUB_STATE:?}/calls"
 if [[ "${1:-}" != strip ]]; then
   echo "wg-quick stub: unexpected $*" >&2
   exit 2
 fi
-grep -vE '^[[:space:]]*(Address|DNS|MTU|SaveConfig|PreUp|PostUp|PreDown|PostDown|Table)[[:space:]]*=' "${STUB_WG_DIR:?}/$2.conf"
+conf=$2
+[[ "$conf" == */* ]] || conf="/etc/wireguard/$conf.conf"
+[[ ! -e "$STUB_STATE/strip_empty" ]] || exit 0
+grep -vE '^[[:space:]]*(Address|DNS|MTU|SaveConfig|PreUp|PostUp|PreDown|PostDown|Table)[[:space:]]*=' "$conf"
