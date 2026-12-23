@@ -22,7 +22,7 @@ The problem it solves, its acceptance criteria and its quality requirements are 
 1. Validates the peer name and refuses duplicates (name, address, public key).
 2. Picks the next free address in the server's `/24`.
 3. Generates a keypair (and a preshared key with `--psk`), or takes your `--pubkey`.
-4. Backs up `wg0.conf`, appends a `[Peer]` block, and applies it with `wg syncconf`, so existing sessions stay up. If applying fails, it restores the backup.
+4. Backs up `wg0.conf` (keeping the newest `KEEP_BACKUPS`), appends a `[Peer]` block, and applies it with `wg syncconf`, so existing sessions stay up. If applying fails, or anything after it fails, it restores this run's backup, applies it again and removes any client config it wrote. `remove` rolls back the same way.
 5. Writes a ready-to-import client config to `/etc/wireguard/clients/NAME.conf` (mode 600).
 
 ## Install
@@ -57,7 +57,7 @@ Requires bash, `wireguard-tools` and root. `qrencode` is optional.
 
 ## Status
 
-Developed and used against Fedora with `wireguard-tools` and `wg-quick@wg0`. `add --pubkey` and `list` have been run on a live server. `remove`, `qr`, `--psk` and the rollback path have only been exercised against stubbed `wg` commands, not on a live server. Run `shellcheck wgpeer` and try it on a test server before relying on it.
+Developed and used against Fedora with `wireguard-tools` and `wg-quick@wg0`. `add --pubkey` and `list` have been run on a live server. `remove`, `qr`, `--psk` and the rollback path are covered by the bats tests in `test/` against stubbed `wg` commands, not on a live server. Run the tests with `sudo bats test/` (they need root, and touch only temporary directories) and try a release on a test server before relying on it.
 
 ## Acceptance criteria
 
@@ -75,7 +75,21 @@ AC-01 to AC-19, each with its priority, release, source and test: [SPEC.md](SPEC
 Trigger `secrets` (core/profiles.md section 2). One-page threat model and misuse cases: [THREAT-MODEL.md](THREAT-MODEL.md).
 
 - **Where secrets live:** client private keys (only when generated without `--pubkey`) and preshared keys in `/etc/wireguard/clients/NAME.conf`, created with umask 077; preshared keys also in `wg0.conf` and in each `wg0.conf.bak-*` backup, which keeps the original file's mode. The server's private key stays in `wg0.conf`; wgpeer reads only the server's public key.
-- **Who can read them:** root, through the file modes above. wgpeer refuses to run as any other user.
+- **Who can read them:** root, through the file modes above. wgpeer refuses to run as any other user, writes every file under `umask 077`, and reads its settings file only when root owns it and only root can write it.
+- **Keys stay in files** because `wg-quick` reads them only from its config files (waiver 06-14 in [WAIVERS.md](WAIVERS.md)).
+
+### Rotating keys
+
+- **A peer's key:** generate a new key pair on the client device, then `sudo wgpeer remove NAME --yes` and `sudo wgpeer add NAME --pubkey NEWKEY`. With a generated key, the same two commands give a new client config to hand over.
+- **A preshared key:** the same `remove` and `add --psk`.
+- **The server's key:** outside wgpeer; every client config needs the new server public key afterwards (`remove` and `add` each peer, or edit each client's `[Peer] PublicKey`).
+
+### If a key is exposed
+
+1. Remove the exposed peer at once: `sudo wgpeer remove NAME --yes`. The peer can no longer connect after the live apply.
+2. If a preshared key or the server's private key was in what leaked (for example a `wg0.conf.bak-*` copy), treat every peer in that file as exposed: rotate the server key and re-add each peer.
+3. Delete stray copies: old backups (`KEEP_BACKUPS` bounds them), client configs already handed over (`/etc/wireguard/clients/NAME.conf`), screenshots of QR codes.
+4. Add the peer back with a new key from the client device (`--pubkey`).
 
 ## svendahl
 

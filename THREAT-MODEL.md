@@ -1,8 +1,9 @@
 # wgpeer: threat model
 
-> svendahl core/02-design.md §5. Lite profile with the `secrets` trigger: one page. Baseline
-> written 2026-12-23 from the current code by claude-opus-5-5; describes what the code does
-> today. Approved as written by Steven Lindahl, 2026-12-23 (02-16). Every threat ID needs a test that names it (02-11).
+> svendahl core/02-design.md §5. Standard profile (raised 2026-12-23) with the `secrets` trigger.
+> Baseline written 2026-12-23 from the code by claude-opus-5-5 and approved as written by Steven
+> Lindahl, 2026-12-23 (02-16); controls and tests updated in the stage 5 batch, 2026-12-23. Every
+> threat ID needs a test that names it (02-11).
 
 ## 1. What are we working on?
 
@@ -24,20 +25,20 @@ chat).
 
 | Crossing (from -> to) | Data or command that crosses | Who controls each side | Check at the crossing |
 |---|---|---|---|
-| C1 operator arguments -> root script | peer name, `--pubkey`, `--ip`, `--psk`, `--yes` | operator -> root | name regex (AC-04); public key regex (AC-09); duplicates refused (AC-06); `--ip` checked only for duplicates |
-| C2 settings file -> root shell | `/etc/wgpeer.conf` or the `WGPEER_CONF` file, run with `source` | file owner -> root | readable check only; installed as root-owned 644 (README Install) |
-| C3 script -> files on disk | `wg0.conf` edits, `wg0.conf.bak-*`, `clients/NAME.conf` | root -> anyone who can read the disk | umask 077 for client configs (AC-13); backups keep the source file's mode |
-| C4 script -> running interface | `wg syncconf` with the stripped config | root -> kernel / VPN users | backup first (AC-11); restore on failure during `add` only (AC-12) |
+| C1 operator arguments -> root script | peer name, `--pubkey`, `--ip`, `--psk`, `--yes` | operator -> root | name regex (AC-04); public key regex (AC-09); duplicates refused (AC-06); `--ip` must be a host in the server's /24, not the server (T03); options need a value |
+| C2 settings file -> root shell | `/etc/wgpeer.conf` or the `WGPEER_CONF` file, run with `source` | file owner -> root | absolute path only; opened once, then root ownership and no group/other write checked on that descriptor before `source`; every setting checked against an allowlist (T02) |
+| C3 script -> files on disk | `wg0.conf` edits, `wg0.conf.bak-*`, `clients/NAME.conf` | root -> anyone who can read the disk | `umask 077` for every file wgpeer writes (T01); backups bounded by `KEEP_BACKUPS` (AC-18) |
+| C4 script -> running interface | `wg syncconf` with the stripped config | root -> kernel / VPN users | backup first (AC-11); the edited file itself is stripped and applied, never an empty result; restore, re-apply and clean up on any failure in `add` or `remove` (AC-12) |
 | C5 server -> client device | client config via `show` (terminal text) or `qr` (terminal QR) | root -> the operator's screen and the client device | none beyond root (AC-01) |
 
 ## 2. What can go wrong? (STRIDE per crossing)
 
 | Crossing | S | T | R | I | D | E |
 |---|---|---|---|---|---|---|
-| C1 | - | a crafted `--ip` value written into `wg0.conf` | no log of who ran it beyond sudo's log | - | a bad entry breaks the interface on apply | - |
+| C1 | - | a crafted `--ip` value written into `wg0.conf` (now refused, T03) | no log of who ran it beyond sudo's log | - | a bad entry breaks the interface on apply | - |
 | C2 | - | changed settings file | - | - | - | anything in the file runs as root |
 | C3 | - | - | - | private or preshared keys read from client configs, backups or a disk copy | - | - |
-| C4 | - | - | - | - | a failed `remove` apply leaves the interface out of step with the file | - |
+| C4 | - | - | - | - | a failed apply leaves the interface out of step with the file (now rolled back, AC-12) | - |
 | C5 | - | - | - | key shown on screen, in scrollback or in a photo of the QR code | - | - |
 
 **Misuse cases (02-05):**
@@ -50,19 +51,19 @@ chat).
 
 | ID | Threat | STRIDE | Controls today | Tests |
 |---|---|---|---|---|
-| T01 | Disclosure of a client private key or preshared key from a client config or a backup (M1, M4) | I | root-only run (AC-01); umask 077 on client configs (AC-13); `--pubkey` mode keeps no private key (AC-08); backups keep `wg0.conf`'s mode | none yet (`test_t01_...`) |
-| T02 | Code run as root from the sourced settings file (M2) | E, T | file installed root-owned 644; readable check only | none yet (`test_t02_...`) |
-| T03 | A bad edit takes the VPN down for its users (M3) | D, T | input checks (AC-04, AC-06, AC-07, AC-09); backup before every change (AC-11); restore on a failed `add` apply (AC-12) | none yet (`test_t03_...`) |
+| T01 | Disclosure of a client private key or preshared key from a client config or a backup (M1, M4) | I | root-only run (AC-01); `umask 077` for the whole run; `--pubkey` mode keeps no private key (AC-08); backups bounded (AC-18) | `test/threats.bats` (T01 x2) |
+| T02 | Code run as root from the sourced settings file (M2) | E, T | absolute path; ownership and mode checked on the open descriptor before `source`; settings allowlisted; no `bash -c` | `test/validation.bats` (T02 x6) |
+| T03 | A bad edit takes the VPN down for its users (M3) | D, T | input checks (AC-04, AC-06, AC-07, AC-09, `--ip`, settings); backup before every change (AC-11); full rollback in `add` and `remove` (AC-12); the edited file is what gets applied | `test/validation.bats`, `test/apply.bats`, `test/backups.bats`, `test/threats.bats` (T03 x17) |
 
 ## 4. ASVS 5.0.0 Level 3 decisions
 
-Not applicable at Lite; the ASVS chapters named by the `secrets` trigger (V11, V13) are checked in
-the project review (stage 3).
+At Standard the ASVS chapter checklist (02-22) is on the deferred list for the second PR; the
+chapters named by the `secrets` trigger (V11, V13) were checked in the project review (stage 3).
 
 ## 5. Did we do a good enough job?
 
-- Reviewed: Steven Lindahl (approver), 2026-12-23, approved as written; no fresh-context review at Lite.
-- Every ID has a passing test: no; T01 to T03 have no tests yet.
+- Reviewed: Steven Lindahl (approver), 2026-12-23, baseline approved as written; the stage 5 changes get a fresh-context review in `/svendahl review change`.
+- Every ID has a test: yes, T01 to T03 (written 2026-12-23; first run in CI).
 
 ## Known limits (accepted)
 
