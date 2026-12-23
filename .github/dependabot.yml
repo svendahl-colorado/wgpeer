@@ -1,4 +1,4 @@
-# Keep the SHA-pinned actions current (05-11, 05-18). Version updates wait GitHub's default
+# Keep the SHA-pinned actions and the hash-pinned CI Python tools current (05-11, 05-18). Version updates wait GitHub's default
 # 3-day cooldown; security updates don't.
 version: 2
 updates:
@@ -8,4 +8,11 @@ updates:
       interval: weekly
     groups:
       actions:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /ci
+    schedule:
+      interval: weekly
+    groups:
+      coverage-tools:
         patterns: ["*"]

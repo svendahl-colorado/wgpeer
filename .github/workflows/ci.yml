@@ -72,22 +72,39 @@ jobs:
           kcov --version
       - name: Install diff-cover (hash-pinned)
         run: python -m pip install --quiet --require-hashes -r ci/requirements-coverage.txt
-      - name: No test weakening (03-86)
+      # A pull request compares with its base branch; a push to main compares with the commit
+      # before the push, so a direct push is checked too (review finding M5).
+      - name: Pick the comparison base
         env:
+          EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-        run: tools/check-test-weakening.sh "origin/${BASE_REF:-main}"
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then base="origin/$BASE_REF"; else base="$BEFORE"; fi
+          # The first push of a branch has no earlier commit (all zeros): compare with main.
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then base=origin/main; fi
+          [[ "$base" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "unexpected comparison base" >&2; exit 1; }
+          git rev-parse --verify --quiet "$base^{commit}" >/dev/null || { echo "comparison base $base not found" >&2; exit 1; }
+          echo "COMPARE_BASE=$base" >>"$GITHUB_ENV"
+      - name: No test weakening (03-86)
+        run: tools/check-test-weakening.sh "$COMPARE_BASE"
       - name: bats tests as root, wgpeer under kcov
         run: |
           mkdir -p "$RUNNER_TEMP/kcov"
           sudo env PATH="$PATH" WGPEER_KCOV_OUT="$RUNNER_TEMP/kcov" bats --print-output-on-failure test/
+      # The gate must not pass by measuring nothing (review finding M6): no kcov runs, or a report
+      # without wgpeer in it, fails here.
       - name: Merge coverage
         run: |
-          sudo kcov --merge "$RUNNER_TEMP/coverage" "$RUNNER_TEMP"/kcov/run-*
+          shopt -s nullglob
+          runs=("$RUNNER_TEMP"/kcov/run-*)
+          ((${#runs[@]} > 0)) || { echo "kcov wrote no runs: coverage was not measured" >&2; exit 1; }
+          sudo kcov --merge "$RUNNER_TEMP/coverage" "${runs[@]}"
           sudo chown -R "$(id -u)" "$RUNNER_TEMP/coverage"
+          grep -q 'filename="[^"]*wgpeer"' "$RUNNER_TEMP/coverage/kcov-merged/cobertura.xml" ||
+            { echo "the coverage report has no entry for wgpeer" >&2; exit 1; }
       - name: Changed-line coverage of at least 90% (04-10)
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: diff-cover "$RUNNER_TEMP/coverage/kcov-merged/cobertura.xml" --compare-branch="origin/${BASE_REF:-main}" --fail-under=90
+        run: diff-cover "$RUNNER_TEMP/coverage/kcov-merged/cobertura.xml" --compare-branch="$COMPARE_BASE" --fail-under=90
       - name: Keep the coverage report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
