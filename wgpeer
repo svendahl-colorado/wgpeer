@@ -2,6 +2,8 @@
 # wgpeer - small peer manager for a wg-quick WireGuard server.
 # Usage: sudo wgpeer {add|remove|list|show|qr} ...   (see --help)
 set -euo pipefail
+# Every file wgpeer writes can hold keys: none is ever readable by group or others (T01).
+umask 077
 
 CONF_FILE="${WGPEER_CONF:-/etc/wgpeer.conf}"
 WG_IF="wg0"
@@ -165,7 +167,6 @@ cmd_add() {
   local spub
   spub=$(wg show "$WG_IF" public-key)
   local out="$CLIENT_DIR/$name.conf"
-  umask 077
   mkdir -p "$CLIENT_DIR"
   {
     echo "[Interface]"
