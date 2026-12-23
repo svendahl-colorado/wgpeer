@@ -278,3 +278,34 @@ Asked as four multi-select questions (review.md step 6). Sven ticked **fix** for
 - Open: J-1 (profile lite vs standard) and J-2 (bash vs Python past ~200 lines) were not asked yet.
 
 Nothing has been fixed yet. Stage 4/5 plans the batch: one branch, one PR, a commit per gap (00-18).
+
+## Addendum: stage 5 batch and what it leaves for later (2026-12-23)
+
+J-1 was answered **standard** and J-2 **keep bash + waiver 03-72** (Sven, 2026-12-23). The batch on
+branch `svendahl/stage5-batch` fixes G-02 to G-20 in the repo (plan:
+`docs/plans/2026-12-23-stage5-batch.md`); G-01, G-01b, G-05, G-13 and Q7 are steps in Sven's own
+settings, and G-F1 and G-F2 are framework follow-ups. By Sven's scope choice the batch does only
+what a Standard merge needs.
+
+**The 36 Standard-only rules** (`applicable-rules.py --profile standard` minus `--profile lite`,
+triggers `secrets`, stacks `bash, github-actions`, run 2026-12-23), sorted by where they stand:
+
+| State | Rules |
+|---|---|
+| Met in this batch | 01-18, 01-20, 01-24, 01-28, 02-06, 02-07 (SPEC.md); 03-105 (traceability) |
+| Met when this PR merges | 03-73 (`Refs:` per commit; `Implements:`/`Design:` in the PR text), 03-74 to 03-76 (`/svendahl review change`), 04-12 (diff-cover lists uncovered changed lines) |
+| Partly met | 01-09 (the plan has a Layers line; no separate inventory); 01-19 (QR-01 to QR-03, without performance numbers) |
+| Deferred to a second PR | 00-08, 02-03, 02-10, 02-17, 02-22, 03-92, 03-106, 04-11, 04-14, 04-18, 04-23, 05-37 to 05-40 |
+| To decide in the second PR (may be n/a: no network calls, no deployed service, no live users beyond the operator) | 02-18, 02-20, 04-19, 04-31, 06-08, 06-46, 07-06 |
+
+**Follow-ups** (not in this batch):
+
+- GitHub Actions workflow lockfile in place of SHA pins (needs a `gh` extension, a new tool: 03-83).
+- release-please (05-03) in place of the hand-kept CHANGELOG.md (Q6).
+- G-F1: the vendored `tools/svendahl/check-citations.py` SSRF (plus curl globbing, proxy and
+  curlrc, and IDN host findings) is fixed in the framework repo and re-vendored.
+- G-F2: the template `svendahl-plans.yml` should ignore renames, check only added or changed plans,
+  and run the base branch's checker; `/tools/svendahl/` goes into CODEOWNERS.
+- Framework gap: `stacks/bash.md` names no coverage tool (this batch uses kcov + diff-cover).
+- bats-support and bats-assert were not adopted (plain assertions); kcov comes from the Ubuntu
+  package, not pinned.
