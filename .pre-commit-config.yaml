@@ -1,0 +1,25 @@
+# Checks before each commit (04-09): secret scan (03-05), lint and format (03-69, 03-70).
+# Install once with `pre-commit install`. gitleaks is pinned to the commit of tag v8.30.1.
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # frozen: v8.30.1
+    hooks:
+      - id: gitleaks
+  - repo: local
+    hooks:
+      - id: shellcheck
+        name: shellcheck
+        entry: shellcheck -x --severity=warning
+        language: system
+        files: ^(wgpeer|tools/.*\.sh|test/stubs/.*|test/kcov-wgpeer)$
+      - id: shfmt
+        name: shfmt
+        entry: shfmt -d
+        language: system
+        files: ^(wgpeer|tools/.*\.sh|test/.*)$
+      - id: test-weakening
+        name: no test weakening (03-86)
+        entry: tools/check-test-weakening.sh main
+        language: system
+        pass_filenames: false
+        files: ^test/
