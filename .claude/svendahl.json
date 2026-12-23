@@ -1,0 +1,7 @@
+{
+  "$comment": "svendahl Stop checks (03-85), run without a shell from the project root when files changed; approve with the framework's hooks/approve.js, and again after any change here. Fast local checks only; bats, the bats-file lint, traceability and coverage run in CI (houndy is Windows). bash -n is left out: on Windows 'bash' can resolve to the WSL launcher in System32 instead of Git Bash, and ShellCheck already refuses a script that does not parse.",
+  "stopChecks": [
+    { "name": "shellcheck", "command": ["shellcheck", "-x", "--severity=warning", "wgpeer", "tools/check-test-weakening.sh", "tools/traceability.sh"], "timeoutSeconds": 60 },
+    { "name": "format", "command": ["shfmt", "-d", "."], "timeoutSeconds": 60 }
+  ]
+}
