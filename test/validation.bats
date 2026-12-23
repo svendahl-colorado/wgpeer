@@ -170,3 +170,11 @@ setup() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"--pubkey needs a value"* ]]
 }
+
+@test "T03: a CLIENT_ALLOWED_IPS longer than 512 characters is refused" {
+  long=$(printf '1%.0s' $(seq 513))
+  write_conf 'ENDPOINT="vpn.invalid:51820"' "CLIENT_ALLOWED_IPS=\"$long\""
+  run "$WGPEER" add alice
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"invalid CLIENT_ALLOWED_IPS"* ]]
+}

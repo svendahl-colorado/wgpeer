@@ -122,6 +122,7 @@ setup() {
   mkdir -p "$WG_DIR/clients/alice.conf/inside"
   run "$WGPEER" add alice
   [ "$status" -eq 1 ]
-  [[ "$output" == *"rolled back: restored"* ]]
+  [[ "$output" == *"removing the old $WG_DIR/clients/alice.conf failed; rolled back: restored"* ]]
   [ "$(checksum "$SERVER_CONF")" = "$before" ]
+  [ -d "$WG_DIR/clients/alice.conf/inside" ]
 }

@@ -24,6 +24,11 @@ die() {
   echo "wgpeer: $*" >&2; exit 1
 }
 
+# Peer commands need root before anything else, even reading the settings file (AC-01).
+case "${1:-}" in
+  add | remove | list | show | qr) [[ $EUID -eq 0 ]] || die "run as root (sudo)" ;;
+esac
+
 # The settings file is sourced as root, so only root may write it (AC-17, T02). It is opened once
 # and the checks and the read both use that descriptor, so it can't be swapped in between. Only a
 # missing /etc/wgpeer.conf means "use the defaults": a WGPEER_CONF the operator named must exist.
@@ -55,7 +60,8 @@ check_settings() {
   [[ -z "$MTU" || ("$MTU" =~ ^[1-9][0-9]{2,3}$ && MTU -ge 576 && MTU -le 9000) ]] || die "invalid MTU '$MTU'"
   [[ "$KEEPALIVE" =~ ^(0|[1-9][0-9]{0,4})$ && KEEPALIVE -le 65535 ]] || die "invalid KEEPALIVE '$KEEPALIVE'"
   [[ "$KEEP_BACKUPS" =~ ^[1-9][0-9]{0,2}$ ]] || die "invalid KEEP_BACKUPS '$KEEP_BACKUPS' (1 to 999)"
-  [[ "$CLIENT_ALLOWED_IPS" =~ ^[0-9A-Fa-f.:/,\ ]{1,512}$ ]] || die "invalid CLIENT_ALLOWED_IPS"
+  # POSIX regex counts stop at 255 on some platforms, so the 512-character limit is a length test.
+  [[ "$CLIENT_ALLOWED_IPS" =~ ^[0-9A-Fa-f.:/,\ ]+$ && ${#CLIENT_ALLOWED_IPS} -le 512 ]] || die "invalid CLIENT_ALLOWED_IPS"
 }
 
 load_settings
@@ -83,7 +89,6 @@ USAGE
 }
 
 preflight() {
-  [[ $EUID -eq 0 ]] || die "run as root (sudo)"
   need wg
   need wg-quick
   [[ -f "$SERVER_CONF" ]] || die "$SERVER_CONF not found"
@@ -124,9 +129,11 @@ prune_backups() {
 # Puts the server config back as it was before this run, re-applies it, and removes any client
 # config this run wrote (AC-12). Always exits with an error.
 rollback() {
-  [[ -z "${NEW_CLIENT_CONF:-}" ]] || rm -f -- "$NEW_CLIENT_CONF"
   cp -- "$LAST_BACKUP" "$SERVER_CONF" ||
     die "$1; ROLLBACK FAILED: could not restore $SERVER_CONF from $LAST_BACKUP, so the interface may still have the change"
+  if [[ -n "${NEW_CLIENT_CONF:-}" ]]; then
+    rm -f -- "$NEW_CLIENT_CONF" || echo "wgpeer: could not remove $NEW_CLIENT_CONF; delete it by hand" >&2
+  fi
   apply || die "$1; rolled back $SERVER_CONF from $LAST_BACKUP, but re-applying it also failed: check the interface"
   die "$1; rolled back: restored $SERVER_CONF and re-applied it"
 }
@@ -226,10 +233,11 @@ cmd_add() {
   local spub
   spub=$(wg show "$WG_IF" public-key) || rollback "reading the server's public key failed"
   local out="$CLIENT_DIR/$name.conf"
-  NEW_CLIENT_CONF=$out
   mkdir -p "$CLIENT_DIR" || rollback "creating $CLIENT_DIR failed"
   # A file that already exists keeps its mode when written to, so start from a new one (T01).
   [[ ! -e "$out" ]] || rm -f -- "$out" || rollback "removing the old $out failed"
+  # From here on the client config is this run's own, so rollback() removes it.
+  NEW_CLIENT_CONF=$out
   {
     echo "[Interface]"
     echo "PrivateKey = ${priv:-<PASTE CLIENT PRIVATE KEY>}"
