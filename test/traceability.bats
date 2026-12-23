@@ -59,3 +59,32 @@ TM
   [ "$status" -eq 1 ]
   [[ "$output" == *"docs/traceability.md is out of date"* ]]
 }
+
+@test "03-105: a SPEC.md with no AC rows fails" {
+  printf '# no table\n' >"$repo/SPEC.md"
+  run "$repo/tools/traceability.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no AC rows found in SPEC.md"* ]]
+}
+
+@test "03-105: a missing THREAT-MODEL.md stops the script" {
+  rm "$repo/THREAT-MODEL.md"
+  run "$repo/tools/traceability.sh"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"THREAT-MODEL.md not found"* ]]
+}
+
+@test "03-105: a priority written Must still needs a test" {
+  sed -i 's/| must |/| Must |/' "$repo/SPEC.md"
+  printf '@test "T01: only the threat" {\n  true\n}\n' >"$repo/test/a.bats"
+  run "$repo/tools/traceability.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"AC-01 (must) has no test"* ]]
+}
+
+@test "03-105: an unknown priority fails" {
+  sed -i 's/| should |/| maybe |/' "$repo/SPEC.md"
+  run "$repo/tools/traceability.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"AC-02 has an unknown priority 'maybe'"* ]]
+}
