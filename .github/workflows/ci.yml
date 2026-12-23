@@ -1,6 +1,6 @@
 # Lint, format-check and test wgpeer on every push to main and every pull request.
 # Rules: svendahl stacks/bash.md (03-69..03-71), 04-10 (changed-line coverage), 03-86 (no test
-# weakening), stacks/github-actions.md (05-16 full-SHA pins, 05-19 read-only token, 05-20 untrusted
+# weakening), 03-105 (traceability), stacks/github-actions.md (05-16 full-SHA pins, 05-19 read-only token, 05-20 untrusted
 # values through env only, 05-22 no secrets, 05-25 timeout and concurrency).
 # Tool versions and checksums were read from each project's release data on 2026-12-23.
 name: ci
@@ -39,6 +39,8 @@ jobs:
           shellcheck --shell=bats -x --severity=warning test/*.bats test/helpers.bash
       - name: Bash syntax check
         run: bash -n wgpeer
+      - name: Every must-AC and threat has a test; docs/traceability.md is current (03-105)
+        run: tools/traceability.sh --check
       - name: Install shfmt (pinned, checksum checked)
         run: |
           curl -fsSL -o shfmt "https://github.com/mvdan/sh/releases/download/${SHFMT_VERSION}/shfmt_${SHFMT_VERSION}_linux_amd64"
