@@ -1,0 +1,54 @@
+# svendahl: re-check the citations of approved plans in CI (rules 01-07, 01-28; decision D40).
+# Copy to .github/workflows/svendahl-plans.yml. `/svendahl setup` vendors the checker into
+# tools/svendahl/ (CI can't reach the private framework repo); `/svendahl review` checks its stamp.
+# A plan changed in a pull request fails the job when any "URL | exact quote" line is MISSING or
+# COULD NOT LOAD, or when the plan has no such line. Rules followed: stacks/github-actions.md
+# (05-16 actions pinned by full SHA, looked up 2026-12-17 from each action's own repo; 05-19
+# read-only token; 05-20 untrusted values through env only; 05-22 no secrets; 05-25 timeout and
+# concurrency).
+name: svendahl plans
+
+on:
+  pull_request:
+    paths: ["docs/plans/**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: svendahl-plans-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  citations:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Check the citations of changed plans
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            git diff --name-only --diff-filter=AM "origin/${BASE_REF}...HEAD" -- 'docs/plans/*.md' > plans.txt
+          else
+            git ls-files 'docs/plans/*.md' > plans.txt
+          fi
+          if [ ! -s plans.txt ]; then echo "No plans to check."; exit 0; fi
+          out="$(mktemp -d)"
+          status=0
+          while IFS= read -r plan; do
+            echo "::group::$plan"
+            python -I tools/svendahl/check-citations.py --plan "$plan" --out "$out" --cache "$out/cache" || status=1
+            echo "::endgroup::"
+          done < plans.txt
+          exit "$status"

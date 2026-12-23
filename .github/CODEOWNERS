@@ -1,0 +1,5 @@
+# Review requests for the files that control CI and dependencies (05-24). Advisory until a
+# ruleset can require code-owner review.
+/.github/CODEOWNERS @svendahl-colorado
+/.github/workflows/ @svendahl-colorado
+/.github/dependabot.yml @svendahl-colorado

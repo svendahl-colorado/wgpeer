@@ -1,0 +1,11 @@
+# Keep the SHA-pinned actions current (05-11, 05-18). Version updates wait GitHub's default
+# 3-day cooldown; security updates don't.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
