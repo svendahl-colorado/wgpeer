@@ -1,0 +1,17 @@
+# House style for wgpeer (03-70). shfmt reads the shell settings below.
+root = true
+
+[*]
+end_of_line = lf
+insert_final_newline = true
+charset = utf-8
+trim_trailing_whitespace = true
+
+[{wgpeer,*.sh,*.bash,*.bats}]
+indent_style = space
+indent_size = 2
+shell_variant = bash
+switch_case_indent = true
+
+[*.md]
+trim_trailing_whitespace = false
