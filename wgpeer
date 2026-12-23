@@ -13,6 +13,7 @@ DNS=""      # optional, e.g. 10.6.0.1
 CLIENT_ALLOWED_IPS="0.0.0.0/0, ::/0"
 KEEPALIVE=25
 MTU="" # optional, e.g. 1280 for restrictive networks
+KEEP_BACKUPS=10
 die() {
   echo "wgpeer: $*" >&2; exit 1
 }
@@ -42,6 +43,7 @@ check_settings() {
   [[ -z "$DNS" || "$DNS" =~ ^[A-Za-z0-9.:,\ -]{1,255}$ ]] || die "invalid DNS"
   [[ -z "$MTU" || ("$MTU" =~ ^[1-9][0-9]{2,3}$ && MTU -ge 576 && MTU -le 9000) ]] || die "invalid MTU '$MTU'"
   [[ "$KEEPALIVE" =~ ^(0|[1-9][0-9]{0,4})$ && KEEPALIVE -le 65535 ]] || die "invalid KEEPALIVE '$KEEPALIVE'"
+  [[ "$KEEP_BACKUPS" =~ ^[1-9][0-9]{0,2}$ ]] || die "invalid KEEP_BACKUPS '$KEEP_BACKUPS' (1 to 999)"
   [[ "$CLIENT_ALLOWED_IPS" =~ ^[0-9A-Fa-f.:/,\ ]{1,512}$ ]] || die "invalid CLIENT_ALLOWED_IPS"
 }
 
@@ -91,6 +93,14 @@ apply() {
 backup() {
   LAST_BACKUP="$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)-$$"
   cp -p "$SERVER_CONF" "$LAST_BACKUP"
+  prune_backups
+}
+
+# Backup names sort by time, so the first ones in glob order are the oldest (AC-18).
+prune_backups() {
+  local all=("$SERVER_CONF".bak-*)
+  local extra=$((${#all[@]} - KEEP_BACKUPS))
+  ((extra <= 0)) || rm -f -- "${all[@]:0:extra}"
 }
 
 # Puts the server config back as it was before this run, re-applies it, and removes any client

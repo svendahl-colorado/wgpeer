@@ -6,3 +6,4 @@ DNS="10.6.0.1"
 CLIENT_ALLOWED_IPS="0.0.0.0/0, ::/0"   # or a LAN-only list
 KEEPALIVE=25
 MTU=""                                  # optional, e.g. 1280
+KEEP_BACKUPS=10                         # wg0.conf backups to keep (1-999)

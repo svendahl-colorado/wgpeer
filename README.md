@@ -45,6 +45,7 @@ Requires bash, `wireguard-tools` and root. `qrencode` is optional.
 | `MTU` | optional MTU for client configs (try `1280` on restrictive networks) | none |
 | `CLIENT_ALLOWED_IPS` | what clients route through the tunnel | `0.0.0.0/0, ::/0` |
 | `KEEPALIVE` | client `PersistentKeepalive` seconds | `25` |
+| `KEEP_BACKUPS` | how many `wg0.conf.bak-*` backups to keep (AC-18) | `10` |
 
 ## Limits and safety notes
 
