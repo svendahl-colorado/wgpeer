@@ -5,6 +5,12 @@ set -euo pipefail
 # Every file wgpeer writes can hold keys: none is ever readable by group or others (T01).
 umask 077
 
+VERSION="1.0.0"
+if [[ "${1:-}" == --version ]]; then
+  echo "wgpeer $VERSION"
+  exit 0
+fi
+
 CONF_FILE="${WGPEER_CONF:-/etc/wgpeer.conf}"
 WG_IF="wg0"
 WG_DIR="/etc/wireguard"
@@ -62,6 +68,7 @@ wgpeer - manage peers in $SERVER_CONF
   list                                              name, IP, last handshake
   show NAME                                         print client config (if generated)
   qr NAME                                           show client config as QR code
+  --version                                         print the version
 
 Without --pubkey, a keypair is generated and the client config is saved in
 $CLIENT_DIR (mode 600); that is convenient but the private key briefly exists on
