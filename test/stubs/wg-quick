@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Test stub for wg-quick(8): only `strip`, which prints the config without wg-quick-only keys.
+set -euo pipefail
+echo "wg-quick $*" >>"${STUB_STATE:?}/calls"
+if [[ "${1:-}" != strip ]]; then
+  echo "wg-quick stub: unexpected $*" >&2
+  exit 2
+fi
+grep -vE '^[[:space:]]*(Address|DNS|MTU|SaveConfig|PreUp|PostUp|PreDown|PostDown|Table)[[:space:]]*=' "${STUB_WG_DIR:?}/$2.conf"

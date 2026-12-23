@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Test stub for wg(8): deterministic test keys, a fake interface, and a log of calls in
+# $STUB_STATE. Keys are visibly fake and never real WireGuard keys.
+set -euo pipefail
+state=${STUB_STATE:?}
+echo "wg $*" >>"$state/calls"
+case "${1:-}" in
+  genkey)
+    n=$(($(cat "$state/keyno" 2>/dev/null || echo 0) + 1))
+    echo "$n" >"$state/keyno"
+    printf 'TestPrivKey%032d=\n' "$n"
+    ;;
+  pubkey)
+    read -r k
+    printf 'TestPubKeyX%s=\n' "${k:11:32}"
+    ;;
+  genpsk) printf 'TestPresharedKey%027d=\n' 1 ;;
+  show)
+    case "${3:-}" in
+      public-key) printf 'TestServerPub%030d=\n' 0 ;;
+      latest-handshakes) cat "$state/handshakes" 2>/dev/null || true ;;
+      *) exit 2 ;;
+    esac
+    ;;
+  syncconf)
+    # fail_syncconf holds how many of the next syncconf calls fail.
+    left=$(cat "$state/fail_syncconf" 2>/dev/null || echo 0)
+    if ((left > 0)); then
+      echo $((left - 1)) >"$state/fail_syncconf"
+      exit 1
+    fi
+    cat "$3" >"$state/synced"
+    ;;
+  *)
+    echo "wg stub: unexpected $*" >&2
+    exit 2
+    ;;
+esac

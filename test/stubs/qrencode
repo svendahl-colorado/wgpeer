@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Test stub for qrencode: reads the config from stdin and prints a marker instead of a QR code.
+set -euo pipefail
+cat >/dev/null
+echo "QR-CODE"
