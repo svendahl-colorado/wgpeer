@@ -24,14 +24,19 @@ die() {
   echo "wgpeer: $*" >&2; exit 1
 }
 
-# The settings file is sourced as root, so only root may write it (T02). It is opened once and
-# the checks and the read both use that descriptor, so it can't be swapped in between.
+# The settings file is sourced as root, so only root may write it (AC-17, T02). It is opened once
+# and the checks and the read both use that descriptor, so it can't be swapped in between. Only a
+# missing /etc/wgpeer.conf means "use the defaults": a WGPEER_CONF the operator named must exist.
 load_settings() {
-  [[ -r "$CONF_FILE" ]] || return 0
+  if [[ -n "${WGPEER_CONF:-}" ]]; then
+    [[ -r "$CONF_FILE" ]] || die "WGPEER_CONF names '$CONF_FILE', which is not a readable file"
+  else
+    [[ -e "$CONF_FILE" ]] || return 0
+  fi
   [[ "$CONF_FILE" == /* ]] || die "WGPEER_CONF must be an absolute path"
   local fd owner mode
-  exec {fd}<"$CONF_FILE"
-  read -r owner mode < <(stat -L -c '%u %a' "/proc/self/fd/$fd")
+  exec {fd}<"$CONF_FILE" || die "cannot open $CONF_FILE"
+  read -r owner mode < <(stat -L -c '%u %a' "/proc/self/fd/$fd") || die "cannot check the owner and mode of $CONF_FILE"
   if [[ "$owner" != 0 ]] || (((8#$mode) & 8#022)); then
     die "$CONF_FILE must be owned by root and writable only by root"
   fi
@@ -97,24 +102,31 @@ apply() {
   wg syncconf "$WG_IF" <(printf '%s\n' "$stripped")
 }
 # Saves the server config before a change; rollback() restores this exact copy (AC-11, AC-12).
+# Plain cp creates the copy under umask 077, so it is root-only even if wg0.conf is not (T01).
 backup() {
   LAST_BACKUP="$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)-$$"
-  cp -p "$SERVER_CONF" "$LAST_BACKUP"
+  cp -- "$SERVER_CONF" "$LAST_BACKUP"
   prune_backups
 }
 
-# Backup names sort by time, so the first ones in glob order are the oldest (AC-18).
+# Keeps this run's backup and the newest KEEP_BACKUPS-1 others (AC-18). Names sort by time, but not
+# within one second (the PID sorts as text) or after the clock steps back, so this run's backup is
+# never a candidate: rollback() needs it.
 prune_backups() {
-  local all=("$SERVER_CONF".bak-*)
-  local extra=$((${#all[@]} - KEEP_BACKUPS))
-  ((extra <= 0)) || rm -f -- "${all[@]:0:extra}"
+  local b others=()
+  for b in "$SERVER_CONF".bak-*; do
+    [[ "$b" == "$LAST_BACKUP" ]] || others+=("$b")
+  done
+  local extra=$((${#others[@]} - KEEP_BACKUPS + 1))
+  ((extra <= 0)) || rm -f -- "${others[@]:0:extra}"
 }
 
 # Puts the server config back as it was before this run, re-applies it, and removes any client
 # config this run wrote (AC-12). Always exits with an error.
 rollback() {
-  cp -p "$LAST_BACKUP" "$SERVER_CONF"
-  [[ -z "${NEW_CLIENT_CONF:-}" ]] || rm -f "$NEW_CLIENT_CONF"
+  [[ -z "${NEW_CLIENT_CONF:-}" ]] || rm -f -- "$NEW_CLIENT_CONF"
+  cp -- "$LAST_BACKUP" "$SERVER_CONF" ||
+    die "$1; ROLLBACK FAILED: could not restore $SERVER_CONF from $LAST_BACKUP, so the interface may still have the change"
   apply || die "$1; rolled back $SERVER_CONF from $LAST_BACKUP, but re-applying it also failed: check the interface"
   die "$1; rolled back: restored $SERVER_CONF and re-applied it"
 }
@@ -131,6 +143,15 @@ parse_peers() {
   ' "$SERVER_CONF"
 }
 
+# True when a peer has VALUE in field FIELD of parse_peers (1 name, 2 key, 3 IP). awk compares
+# whole strings, never numbers ("01" is not "1"), and reads all of its input: a `grep -q` pipeline
+# under pipefail can stop early, kill awk with SIGPIPE and report "not found" (AC-06).
+peer_has() {
+  local peers
+  peers=$(parse_peers) || die "reading $SERVER_CONF failed"
+  awk -v f="$1" -v v="$2" '($f "") == (v "") { found = 1 } END { exit !found }' <<<"$peers"
+}
+
 server_addr() { awk -F= '/^[[:space:]]*Address/ {gsub(/[ \t]/,"",$2); print $2; exit}' "$SERVER_CONF" | cut -d, -f1; }
 
 next_ip() {
@@ -143,7 +164,7 @@ next_ip() {
     echo "${addr%/*}"
   )
   for n in $(seq 2 254); do
-    grep -qx "$base.$n" <<<"$used" || {
+    grep -qxF -- "$base.$n" <<<"$used" || {
       echo "$base.$n"; return
     }
   done
@@ -181,9 +202,9 @@ cmd_add() {
       ;;
     *) die "unknown option $1" ;; esac; done
   [[ -n "$ENDPOINT" ]] || die "ENDPOINT not set in $CONF_FILE"
-  parse_peers | awk '{print $1}' | grep -qx "$name" && die "peer '$name' already exists"
+  ! peer_has 1 "$name" || die "peer '$name' already exists"
   if [[ -n "$ip" ]]; then check_ip "$ip"; else ip=$(next_ip); fi
-  parse_peers | awk '{print $3}' | grep -qx "$ip" && die "$ip already in use"
+  ! peer_has 3 "$ip" || die "$ip already in use"
 
   local priv="" presk=""
   if [[ -z "$pub" ]]; then
@@ -191,7 +212,7 @@ cmd_add() {
     pub=$(wg pubkey <<<"$priv")
   fi
   [[ "$pub" =~ ^[A-Za-z0-9+/]{43}=$ ]] || die "invalid public key"
-  parse_peers | awk '{print $2}' | grep -qxF "$pub" && die "public key already in use"
+  ! peer_has 2 "$pub" || die "public key already in use"
   ((psk)) && presk=$(wg genpsk)
 
   backup
@@ -199,7 +220,7 @@ cmd_add() {
     printf '\n# peer: %s (added %s)\n[Peer]\nPublicKey = %s\n' "$name" "$(date +%F)" "$pub"
     [[ -n "$presk" ]] && printf 'PresharedKey = %s\n' "$presk"
     printf 'AllowedIPs = %s/32\n' "$ip"
-  } >>"$SERVER_CONF"
+  } >>"$SERVER_CONF" || rollback "writing the new peer to $SERVER_CONF failed"
   apply || rollback "applying the change failed"
 
   local spub
@@ -207,6 +228,8 @@ cmd_add() {
   local out="$CLIENT_DIR/$name.conf"
   NEW_CLIENT_CONF=$out
   mkdir -p "$CLIENT_DIR" || rollback "creating $CLIENT_DIR failed"
+  # A file that already exists keeps its mode when written to, so start from a new one (T01).
+  [[ ! -e "$out" ]] || rm -f -- "$out" || rollback "removing the old $out failed"
   {
     echo "[Interface]"
     echo "PrivateKey = ${priv:-<PASTE CLIENT PRIVATE KEY>}"
@@ -232,7 +255,7 @@ cmd_remove() {
   valid_name "$name"
   local yes=0
   [[ "${1:-}" == "--yes" ]] && yes=1
-  parse_peers | awk '{print $1}' | grep -qx "$name" || die "no peer named '$name'"
+  peer_has 1 "$name" || die "no peer named '$name'"
   if ((! yes)); then
     read -r -p "Remove peer '$name'? [y/N] " a
     [[ "$a" =~ ^[Yy]$ ]] || die "aborted"

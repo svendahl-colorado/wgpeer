@@ -7,7 +7,7 @@ setup() {
   setup_wg
 }
 
-@test "T02: a settings file not owned by root is refused before it is read" {
+@test "AC-17, T02: a settings file not owned by root is refused before it is read" {
   write_conf 'ENDPOINT="vpn.invalid:51820"' "touch '$BATS_TEST_TMPDIR/ran'"
   chown nobody "$WGPEER_CONF"
   run "$WGPEER" list
@@ -16,7 +16,7 @@ setup() {
   [ ! -e "$BATS_TEST_TMPDIR/ran" ]
 }
 
-@test "T02: a settings file that others can write is refused before it is read" {
+@test "AC-17, T02: a settings file that others can write is refused before it is read" {
   write_conf 'ENDPOINT="vpn.invalid:51820"' "touch '$BATS_TEST_TMPDIR/ran'"
   chmod 666 "$WGPEER_CONF"
   run "$WGPEER" list
@@ -97,7 +97,8 @@ setup() {
 }
 
 @test "T03: add refuses the server's own address as --ip" {
-  run "$WGPEER" add alice --ip "$TEST_SUBNET.1"
+  write_server_conf "$TEST_SUBNET.10/24"
+  run "$WGPEER" add alice --ip "$TEST_SUBNET.10"
   [ "$status" -eq 1 ]
   [[ "$output" == *"--ip must be in"* ]]
 }
@@ -125,10 +126,47 @@ setup() {
   [[ "$output" == *"invalid --ip"* ]]
 }
 
-@test "T02: a relative WGPEER_CONF path is refused" {
+@test "AC-17, T02: a relative WGPEER_CONF path is refused" {
   cd "$BATS_TEST_TMPDIR"
   export WGPEER_CONF="wgpeer.conf"
   run "$WGPEER" list
   [ "$status" -eq 1 ]
   [[ "$output" == *"must be an absolute path"* ]]
+}
+
+@test "AC-17, T02: a settings file that its group can write is refused before it is read" {
+  write_conf 'ENDPOINT="vpn.invalid:51820"' "touch '$BATS_TEST_TMPDIR/ran'"
+  chmod 664 "$WGPEER_CONF"
+  run "$WGPEER" list
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"must be owned by root"* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/ran" ]
+}
+
+@test "T02: a WG_DIR with /../ in it is refused" {
+  write_conf 'ENDPOINT="vpn.invalid:51820"'
+  printf 'WG_DIR="/etc/../tmp"\n' >>"$WGPEER_CONF"
+  run "$WGPEER" list
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"invalid WG_DIR"* ]]
+}
+
+@test "T03: an MTU below 576 is refused" {
+  write_conf 'ENDPOINT="vpn.invalid:51820"' 'MTU=500'
+  run "$WGPEER" add alice
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"invalid MTU"* ]]
+}
+
+@test "T03: a KEEPALIVE above 65535 is refused" {
+  write_conf 'ENDPOINT="vpn.invalid:51820"' 'KEEPALIVE=65536'
+  run "$WGPEER" add alice
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"invalid KEEPALIVE"* ]]
+}
+
+@test "T03: add refuses --pubkey with no value" {
+  run "$WGPEER" add alice --pubkey
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"--pubkey needs a value"* ]]
 }

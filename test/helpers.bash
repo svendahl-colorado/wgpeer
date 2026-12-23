@@ -51,6 +51,14 @@ fill_subnet() {
   done
 }
 
+# add_test_peers N : peers t1..tN with keys TestManyKey<n>= at addresses .2 to .N+1.
+add_test_peers() {
+  local n
+  for n in $(seq 1 "$1"); do
+    printf '\n# peer: t%s\n[Peer]\nPublicKey = TestManyKey%032d=\nAllowedIPs = %s.%s/32\n' "$n" "$n" "$TEST_SUBNET" "$((n + 1))" >>"$SERVER_CONF"
+  done
+}
+
 # stub_pub N : the public key the wg stub derives from its Nth generated private key.
 stub_pub() {
   printf 'TestPubKeyX%032d=' "$1"

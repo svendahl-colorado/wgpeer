@@ -128,3 +128,31 @@ setup() {
   grep -qx "AllowedIPs = 0.0.0.0/0, ::/0" "$out"
   grep -qx "PersistentKeepalive = 25" "$out"
 }
+
+@test "AC-06: add refuses a duplicate public key in a config with 200 peers" {
+  add_test_peers 200
+  run "$WGPEER" add bob --pubkey "TestManyKey$(printf '%032d' 1)="
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"public key already in use"* ]]
+}
+
+@test "AC-06: add refuses a duplicate name in a config with 200 peers" {
+  add_test_peers 200
+  run "$WGPEER" add t1
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"peer 't1' already exists"* ]]
+}
+
+@test "AC-06: add refuses a duplicate --ip in a config with 200 peers" {
+  add_test_peers 200
+  run "$WGPEER" add bob --ip "$TEST_SUBNET.2"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$TEST_SUBNET.2 already in use"* ]]
+}
+
+@test "AC-06: names are compared exactly, not as patterns" {
+  "$WGPEER" add axb
+  run "$WGPEER" remove a.b --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no peer named 'a.b'"* ]]
+}

@@ -37,6 +37,8 @@ Requires bash, `wireguard-tools` and root. `qrencode` is optional.
 
 ## Configuration (`/etc/wgpeer.conf`)
 
+Settings come from `/etc/wgpeer.conf`, or from the file `WGPEER_CONF` names. Without either, the defaults below apply. The file must be an absolute path, owned by root and writable only by root, and every value must pass its check; otherwise wgpeer stops before changing anything (AC-17). A `WGPEER_CONF` that names a missing file is an error, not a fall-back to the defaults.
+
 | Setting | Meaning | Default |
 |---|---|---|
 | `WG_IF`, `WG_DIR` | interface name and config directory | `wg0`, `/etc/wireguard` |

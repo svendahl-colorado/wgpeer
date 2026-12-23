@@ -23,3 +23,20 @@ setup() {
   [ "$status" -eq 0 ]
   [ "$(cat "$STUB_STATE/chmod_modes")" = "600" ]
 }
+
+@test "T01: backups are root-only even when wg0.conf is not" {
+  chmod 644 "$SERVER_CONF"
+  run "$WGPEER" add alice
+  [ "$status" -eq 0 ]
+  backups=("$SERVER_CONF".bak-*)
+  [ "$(stat -c %a "${backups[0]}")" = "600" ]
+}
+
+@test "T01: an existing client config is replaced by a root-only file" {
+  mkdir -p "$WG_DIR/clients"
+  printf 'old\n' >"$WG_DIR/clients/alice.conf"
+  chmod 644 "$WG_DIR/clients/alice.conf"
+  run "$WGPEER" add alice
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$WG_DIR/clients/alice.conf")" = "600" ]
+}

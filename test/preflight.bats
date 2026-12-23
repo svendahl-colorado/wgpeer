@@ -59,9 +59,17 @@ setup() {
   grep -qx "PersistentKeepalive = 40" "$WG_DIR/clients/alice.conf"
 }
 
-@test "AC-17: without a readable settings file the defaults apply" {
-  export WGPEER_CONF="$BATS_TEST_TMPDIR/missing.conf"
+@test "AC-17: without WGPEER_CONF and without /etc/wgpeer.conf the defaults apply" {
+  unset WGPEER_CONF
+  [ ! -e /etc/wgpeer.conf ]
   run "$WGPEER" list
   [ "$status" -eq 1 ]
   [[ "$output" == *"/etc/wireguard/wg0.conf not found"* ]]
+}
+
+@test "AC-17: a WGPEER_CONF that names a missing file is an error, not the defaults" {
+  export WGPEER_CONF="$BATS_TEST_TMPDIR/missing.conf"
+  run "$WGPEER" list
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"WGPEER_CONF names '$BATS_TEST_TMPDIR/missing.conf', which is not a readable file"* ]]
 }
