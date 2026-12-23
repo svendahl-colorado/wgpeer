@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# AC-11, AC-12 (add path) and T03: backups and applying changes to the running interface.
+# AC-11, AC-12 and T03: backups, applying changes to the running interface, and rollback.
 
 setup() {
   load helpers
@@ -31,4 +31,35 @@ setup() {
   [ "$status" -eq 1 ]
   [[ "$output" == *"rolled back"* ]]
   [ "$(checksum "$SERVER_CONF")" = "$before" ]
+}
+
+@test "AC-12: a failure after apply during add restores wg0.conf, re-applies it and leaves no client config" {
+  before=$(checksum "$SERVER_CONF")
+  touch "$STUB_STATE/fail_show"
+  run "$WGPEER" add alice
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"rolled back"* ]]
+  [ "$(checksum "$SERVER_CONF")" = "$before" ]
+  [ ! -e "$WG_DIR/clients/alice.conf" ]
+  run grep -c "AllowedIPs = $TEST_SUBNET.2/32" "$STUB_STATE/synced"
+  [ "$output" = "0" ]
+}
+
+@test "AC-12, T03: a failed apply during remove restores wg0.conf and re-applies it" {
+  "$WGPEER" add alice
+  before=$(checksum "$SERVER_CONF")
+  fail_next_syncconf
+  run "$WGPEER" remove alice --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"rolled back"* ]]
+  [ "$(checksum "$SERVER_CONF")" = "$before" ]
+  [ -e "$WG_DIR/clients/alice.conf" ]
+  grep -q "AllowedIPs = $TEST_SUBNET.2/32" "$STUB_STATE/synced"
+}
+
+@test "AC-12: when re-applying the restored config also fails, the error says to check the interface" {
+  fail_next_syncconf 2
+  run "$WGPEER" add alice
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"re-applying it also failed"* ]]
 }

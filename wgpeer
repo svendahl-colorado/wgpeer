@@ -75,7 +75,20 @@ preflight() {
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "name must match [A-Za-z0-9._-], max 32 chars"; }
 
 apply() { wg syncconf "$WG_IF" <(wg-quick strip "$WG_IF"); }
-backup() { cp -p "$SERVER_CONF" "$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)"; }
+# Saves the server config before a change; rollback() restores this exact copy (AC-11, AC-12).
+backup() {
+  LAST_BACKUP="$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)-$$"
+  cp -p "$SERVER_CONF" "$LAST_BACKUP"
+}
+
+# Puts the server config back as it was before this run, re-applies it, and removes any client
+# config this run wrote (AC-12). Always exits with an error.
+rollback() {
+  cp -p "$LAST_BACKUP" "$SERVER_CONF"
+  [[ -z "${NEW_CLIENT_CONF:-}" ]] || rm -f "$NEW_CLIENT_CONF"
+  apply || die "$1; rolled back $SERVER_CONF from $LAST_BACKUP, but re-applying it also failed: check the interface"
+  die "$1; rolled back: restored $SERVER_CONF and re-applied it"
+}
 
 # Prints "name pubkey ip" per peer. Name comes from the '# peer: NAME' comment.
 parse_peers() {
@@ -158,16 +171,13 @@ cmd_add() {
     [[ -n "$presk" ]] && printf 'PresharedKey = %s\n' "$presk"
     printf 'AllowedIPs = %s/32\n' "$ip"
   } >>"$SERVER_CONF"
-  apply || {
-    echo "apply failed; restoring backup" >&2
-    cp -p "$(ls -t "$SERVER_CONF".bak-* | head -1)" "$SERVER_CONF"
-    die "rolled back"
-  }
+  apply || rollback "applying the change failed"
 
   local spub
-  spub=$(wg show "$WG_IF" public-key)
+  spub=$(wg show "$WG_IF" public-key) || rollback "reading the server's public key failed"
   local out="$CLIENT_DIR/$name.conf"
-  mkdir -p "$CLIENT_DIR"
+  NEW_CLIENT_CONF=$out
+  mkdir -p "$CLIENT_DIR" || rollback "creating $CLIENT_DIR failed"
   {
     echo "[Interface]"
     echo "PrivateKey = ${priv:-<PASTE CLIENT PRIVATE KEY>}"
@@ -181,7 +191,7 @@ cmd_add() {
     echo "Endpoint = $ENDPOINT"
     echo "AllowedIPs = $CLIENT_ALLOWED_IPS"
     echo "PersistentKeepalive = $KEEPALIVE"
-  } >"$out"
+  } >"$out" || rollback "writing $out failed"
   echo "Added '$name' at $ip. Client config: $out"
   [[ -z "$priv" ]] && echo "No private key stored (you supplied --pubkey); paste the client's private key into the config."
   return 0
@@ -214,7 +224,7 @@ cmd_remove() {
     }' "$SERVER_CONF" >"$SERVER_CONF.new"
   chmod --reference="$SERVER_CONF" "$SERVER_CONF.new"
   mv "$SERVER_CONF.new" "$SERVER_CONF"
-  apply || die "apply failed; restore from $SERVER_CONF.bak-*"
+  apply || rollback "applying the change failed"
   rm -f "$CLIENT_DIR/$name.conf"
   echo "Removed '$name'."
 }

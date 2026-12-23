@@ -17,7 +17,10 @@ case "${1:-}" in
   genpsk) printf 'TestPresharedKey%027d=\n' 1 ;;
   show)
     case "${3:-}" in
-      public-key) printf 'TestServerPub%030d=\n' 0 ;;
+      public-key)
+        [[ ! -e "$state/fail_show" ]] || exit 1
+        printf 'TestServerPub%030d=\n' 0
+        ;;
       latest-handshakes) cat "$state/handshakes" 2>/dev/null || true ;;
       *) exit 2 ;;
     esac
