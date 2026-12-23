@@ -1,12 +1,13 @@
 <!-- svendahl:begin v0.1.2 -->
 ## svendahl security rules (generated)
 
-Profile lite; triggers secrets; stacks bash, github-actions.
+Profile standard; triggers secrets; stacks bash, github-actions.
 Flag a change that breaks one of these rules, and name the rule ID.
 
 - 02-05: Misuse cases exist
 - 02-11: Every threat ID has at least one test
 - 02-12: The threat model changes in the same PR as a design change
+- 02-22: ASVS chapter checklist at Standard (added 2026-12-08, D34): `docs/asvs-checklist.md` lists
 - 03-03: Validate every input at the trust boundary (requests, form data, server actions, tool argu
 - 03-04: Least privilege everywhere: scopes, file permissions, database rights, token lifetimes, CI
 - 03-05: No secrets in code, logs, error messages, client bundles, prompts or git, and none readabl
@@ -15,6 +16,7 @@ Flag a change that breaks one of these rules, and name the rule ID.
 - 03-79: A read-deny rule doesn't stop a script from opening a file, so run the agent sandboxed whe
 - 03-80: Never run the agent as a service account that owns production tokens
 - 03-87: MCP servers and plugins: a per-project allowlist; never a send-capable or content-fetching
+- 04-23: Mutation testing on core logic (validation, security guards, money and limit rules, parser
 - 04-30: Input validation: malformed, oversized and hostile inputs are refused
 - 05-12: Dependabot alerts and security updates on (free for private repos too)
 - 05-13: Vulnerability audit in CI: `pip-audit` (hash-pinned; `uv.lock` is not in GitHub's dependen
