@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Runs wgpeer under kcov so CI can measure line coverage (04-10). Each call writes its own
+# report under $WGPEER_KCOV_OUT; CI merges them. Used only when WGPEER_KCOV_OUT is set.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+exec kcov --include-path="$repo/wgpeer" "${WGPEER_KCOV_OUT:?}/run-$$-$RANDOM" "$repo/wgpeer" "$@"

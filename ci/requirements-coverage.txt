@@ -1,0 +1,15 @@
+# diff-cover and its dependencies for the CI coverage gate (04-10), hash-pinned (03-07).
+# Read from PyPI on 2026-12-23 for CPython 3.14 on x86_64 Linux. Update together.
+diff-cover==12.0.0 \
+    --hash=sha256:c42473c76db8d8e78477e8562988aab1dcfa4da9637dda7e09df746e2383ad55
+chardet==7.7.0 \
+    --hash=sha256:79eec5af9d7715334695254234c8d7c29165841526c11083951d9b9f6458e372 \
+    --hash=sha256:11cf9b719ea3675a2a7d8a3071bbe4d7ea24b26bfe39a51588d515ddd05cacad
+jinja2==3.1.6 \
+    --hash=sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67
+markupsafe==3.0.4 \
+    --hash=sha256:a8e9f292fcda89b324f2f5c91d13f1424a153e40fc2756f38ee23b15835ff300
+pluggy==1.7.0 \
+    --hash=sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec
+pygments==2.21.1 \
+    --hash=sha256:25abec17e464ad42ce80606a0f2f9d9097c59868e168ec41f28620c1d74f15e6

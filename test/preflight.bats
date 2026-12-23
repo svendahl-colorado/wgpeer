@@ -9,7 +9,7 @@ setup() {
 @test "AC-01: a non-root run exits with an error and changes nothing" {
   before=$(checksum "$SERVER_CONF")
   copy=$(mktemp -d /tmp/wgpeer-ac01.XXXXXX)
-  cp "$WGPEER" "$copy/wgpeer"
+  cp "$WGPEER_SRC" "$copy/wgpeer"
   chmod 755 "$copy" "$copy/wgpeer"
   run runuser -u nobody -- env PATH="$PATH" "$copy/wgpeer" list
   rm -rf "$copy"

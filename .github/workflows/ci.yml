@@ -1,4 +1,8 @@
-# Lint the wgpeer script on every push and pull request.
+# Lint, format-check and test wgpeer on every push to main and every pull request.
+# Rules: svendahl stacks/bash.md (03-69..03-71), 04-10 (changed-line coverage), 03-86 (no test
+# weakening), stacks/github-actions.md (05-16 full-SHA pins, 05-19 read-only token, 05-20 untrusted
+# values through env only, 05-22 no secrets, 05-25 timeout and concurrency).
+# Tool versions and checksums were read from each project's release data on 2026-12-23.
 name: ci
 
 on:
@@ -9,15 +13,81 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SHFMT_VERSION: v3.15.0
+  SHFMT_SHA256: f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41
+  BATS_COMMIT: eb7f42f8d608ac693d7a4b67474f6714ea68cfc5 # bats-core v1.14.0
+
 jobs:
-  shellcheck:
+  lint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - name: Install ShellCheck
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: ShellCheck (warnings and errors fail the build)
-        run: shellcheck --version && shellcheck -x --severity=warning wgpeer
+        run: |
+          shellcheck --version
+          shellcheck -x --severity=warning wgpeer tools/*.sh test/stubs/* test/kcov-wgpeer
+          shellcheck --shell=bats -x --severity=warning test/*.bats test/helpers.bash
       - name: Bash syntax check
         run: bash -n wgpeer
+      - name: Install shfmt (pinned, checksum checked)
+        run: |
+          curl -fsSL -o shfmt "https://github.com/mvdan/sh/releases/download/${SHFMT_VERSION}/shfmt_${SHFMT_VERSION}_linux_amd64"
+          echo "${SHFMT_SHA256}  shfmt" | sha256sum -c -
+          sudo install -m 755 shfmt /usr/local/bin/shfmt
+          rm shfmt
+      - name: Formatting (shfmt reads .editorconfig)
+        run: shfmt -d .
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install bats-core (pinned commit) and kcov (Ubuntu package)
+        run: |
+          git clone --quiet https://github.com/bats-core/bats-core.git "$RUNNER_TEMP/bats-core"
+          git -C "$RUNNER_TEMP/bats-core" checkout --quiet "$BATS_COMMIT"
+          sudo "$RUNNER_TEMP/bats-core/install.sh" /usr/local
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq kcov
+          bats --version
+          kcov --version
+      - name: Install diff-cover (hash-pinned)
+        run: python -m pip install --quiet --require-hashes -r ci/requirements-coverage.txt
+      - name: No test weakening (03-86)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: tools/check-test-weakening.sh "origin/${BASE_REF:-main}"
+      - name: bats tests as root, wgpeer under kcov
+        run: |
+          mkdir -p "$RUNNER_TEMP/kcov"
+          sudo env PATH="$PATH" WGPEER_KCOV_OUT="$RUNNER_TEMP/kcov" bats --print-output-on-failure test/
+      - name: Merge coverage
+        run: |
+          sudo kcov --merge "$RUNNER_TEMP/coverage" "$RUNNER_TEMP"/kcov/run-*
+          sudo chown -R "$(id -u)" "$RUNNER_TEMP/coverage"
+      - name: Changed-line coverage of at least 90% (04-10)
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: diff-cover "$RUNNER_TEMP/coverage/kcov-merged/cobertura.xml" --compare-branch="origin/${BASE_REF:-main}" --fail-under=90
+      - name: Keep the coverage report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: ${{ runner.temp }}/coverage
+          if-no-files-found: warn

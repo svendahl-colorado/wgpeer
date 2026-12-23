@@ -2,8 +2,12 @@
 # and a test config in $BATS_TEST_TMPDIR, so nothing touches /etc or a real interface.
 # The suite must run as root (`sudo bats test/`), because wgpeer itself refuses other users.
 
-# shellcheck disable=SC2034 # used by the .bats files that load this helper
-WGPEER="$BATS_TEST_DIRNAME/../wgpeer"
+# WGPEER is what the tests run: the script itself, or a kcov wrapper when CI measures coverage.
+WGPEER_SRC="$BATS_TEST_DIRNAME/../wgpeer"
+export WGPEER="$WGPEER_SRC"
+if [[ -n "${WGPEER_KCOV_OUT:-}" ]]; then
+  WGPEER="$BATS_TEST_DIRNAME/kcov-wgpeer"
+fi
 TEST_SUBNET="10.99.0"
 
 setup_wg() {
