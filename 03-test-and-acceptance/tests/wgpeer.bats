@@ -211,3 +211,61 @@ load helpers
 	[ "$status" -eq 0 ]
 	[[ "$output" == *"Settings come from /etc/wgpeer.conf"* ]]
 }
+
+@test "T01: refuses a settings file writable by group or others" {
+	chmod 666 "$T/etc/wgpeer.conf"
+	run_wgpeer list
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"wgpeer.conf must not be writable by group or others"* ]]
+}
+
+@test "T01: refuses a settings file in a folder writable by others" {
+	chmod 777 "$T/etc"
+	run_wgpeer list
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"/etc must not be writable by group or others"* ]]
+}
+
+@test "T01: refuses a settings file not owned by root" {
+	chown nobody "$T/etc/wgpeer.conf"
+	run_wgpeer list
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"wgpeer.conf must be owned by root"* ]]
+}
+
+@test "T01: refuses a settings file given as a relative path" {
+	cd "$T"
+	run env PATH="$T/bin:$PATH" WGPEER_CONF=etc/wgpeer.conf bash "$WGPEER_SRC" list
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"settings file must be an absolute path: etc/wgpeer.conf"* ]]
+}
+
+@test "T01: refuses a settings file that is a symbolic link" {
+	mv "$T/etc/wgpeer.conf" "$T/etc/real.conf"
+	ln -s "$T/etc/real.conf" "$T/etc/wgpeer.conf"
+	run_wgpeer list
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"settings file must not be a symbolic link"* ]]
+}
+
+@test "T01: the settings file is not sourced when it is refused" {
+	write_settings 'touch "$STUB_WG_DIR/ran"'
+	chmod 666 "$T/etc/wgpeer.conf"
+	run_wgpeer list
+	[ "$status" -eq 1 ]
+	[ ! -e "$STUB_WG_DIR/ran" ]
+}
+
+@test "AC-16: refuses an interface name outside wg-quick's pattern" {
+	write_settings "WG_IF=\"wg0'; touch /tmp/x; '\""
+	run_wgpeer list
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"WG_IF must match"* ]]
+}
+
+@test "AC-16: refuses a relative WG_DIR" {
+	echo 'WG_DIR=wireguard' >"$T/etc/wgpeer.conf"
+	run_wgpeer list
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"WG_DIR must be an absolute path"* ]]
+}

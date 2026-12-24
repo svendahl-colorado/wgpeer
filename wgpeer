@@ -11,16 +11,36 @@ DNS=""      # optional, e.g. 10.6.0.1
 CLIENT_ALLOWED_IPS="0.0.0.0/0, ::/0"
 KEEPALIVE=25
 MTU="" # optional, e.g. 1280 for restrictive networks
-# shellcheck disable=SC1090
-[[ -r "$CONF_FILE" ]] && source "$CONF_FILE"
-
-SERVER_CONF="$WG_DIR/$WG_IF.conf"
-CLIENT_DIR="$WG_DIR/clients"
 
 die() {
 	echo "wgpeer: $*" >&2; exit 1
 }
 need() { command -v "$1" >/dev/null || die "missing command: $1"; }
+
+# The settings file is sourced as root, so anyone who can change it can run code as root (T01).
+# Refuse it unless it and its folder are root's alone. A missing file means the defaults.
+check_settings_file() {
+	local f=$1 p owner mode
+	[[ "$f" == /* ]] || die "settings file must be an absolute path: $f"
+	[[ -e "$f" || -L "$f" ]] || return 0
+	[[ ! -L "$f" ]] || die "settings file must not be a symbolic link: $f"
+	[[ -f "$f" ]] || die "settings file is not a regular file: $f"
+	for p in "$f" "$(dirname "$f")"; do
+		read -r owner mode <<<"$(stat -c '%u %a' "$p")"
+		[[ "$owner" == 0 ]] || die "$p must be owned by root"
+		((8#$mode & 8#022)) && die "$p must not be writable by group or others"
+	done
+	return 0
+}
+
+check_settings_file "$CONF_FILE"
+# shellcheck disable=SC1090
+[[ -e "$CONF_FILE" ]] && source "$CONF_FILE"
+[[ "$WG_IF" =~ ^[a-zA-Z0-9_=+.-]{1,15}$ ]] || die "WG_IF must match [a-zA-Z0-9_=+.-]{1,15} (wg-quick's rule)"
+[[ "$WG_DIR" == /* ]] || die "WG_DIR must be an absolute path"
+
+SERVER_CONF="$WG_DIR/$WG_IF.conf"
+CLIENT_DIR="$WG_DIR/clients"
 
 usage() {
 	cat <<USAGE
