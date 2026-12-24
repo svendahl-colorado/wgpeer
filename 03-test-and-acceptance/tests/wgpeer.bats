@@ -339,3 +339,17 @@ load helpers
 	[ "$status" -eq 0 ]
 	[[ "${lines[1]}" =~ ^alice ]]
 }
+
+@test "T02: remove writes files with umask 077, whatever the caller's umask" {
+	run env PATH="$T/bin:$PATH" WGPEER_CONF="$T/etc/wgpeer.conf" bash -c "umask 022; bash '$WGPEER_SRC' remove alice --yes"
+	[ "$status" -eq 0 ]
+	grep -qx 'syncconf wg0 umask=0077' "$STUB_LOG"
+	[ "$(stat -c '%a' "$STUB_WG_DIR/wg0.conf")" = 600 ]
+}
+
+@test "T02: add writes the client config and its folder owner-only" {
+	run env PATH="$T/bin:$PATH" WGPEER_CONF="$T/etc/wgpeer.conf" bash -c "umask 022; bash '$WGPEER_SRC' add bob"
+	[ "$status" -eq 0 ]
+	[ "$(stat -c '%a' "$STUB_WG_DIR/clients")" = 700 ]
+	[ "$(stat -c '%a' "$STUB_WG_DIR/clients/bob.conf")" = 600 ]
+}
