@@ -19,9 +19,10 @@
 | 06-21 | yearly review of keys and grants (W10) | first review not done | — | Steven Lindahl | 2026-12-23 | 2027-03-31 | active |
 | 06-22 | development machine hardening confirmed (W11) | not checked | Windows updates (unverified) | Steven Lindahl | 2026-12-23 | 2027-03-31 | active |
 | 06-43 | git backups outside the code host (W12) | houndy backup plan paused | a local clone on houndy | Steven Lindahl | 2026-12-23 | 2027-03-31 | active |
+| 03-72 | a script past about 200 lines becomes Python (G19) | `wgpeer` is 294 lines after shfmt and the G1 to G4 fixes (172 before); Sven chose to keep bash | ShellCheck at warning level and shfmt in CI; a bats test for every acceptance criterion and threat | Steven Lindahl | 2026-12-23 | 2027-06-30 | active |
 
 ## Notes
 - W1 to W12 are workspace or account gaps; they are fixed in a separate workspace session, not in
   this repo.
-- G19 (03-72, a script past about 200 lines becomes Python): Sven chose to keep bash. If the batch
-  takes the script past 200 lines, a waiver row is added here in the same pull request.
+- G19 (03-72): Sven chose to keep bash on 2026-12-23; the script passed 200 lines in the modernize
+  batch, so the row above records it. Revisit at expiry, or sooner if the script grows again.
