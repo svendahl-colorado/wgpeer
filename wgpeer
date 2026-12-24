@@ -86,7 +86,20 @@ preflight() {
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "name must match [A-Za-z0-9._-], max 32 chars"; }
 
 apply() { bash -c "wg syncconf '$WG_IF' <(wg-quick strip '$WG_IF')"; }
-backup() { cp -p "$SERVER_CONF" "$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)"; }
+# Copies the server config aside, keeping its mode, and prints the copy's path.
+backup() {
+	local b
+	b="$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)"
+	cp -p "$SERVER_CONF" "$b"
+	echo "$b"
+}
+
+# After a failed apply, puts that copy back so the file matches the live interface again.
+roll_back() {
+	echo "apply failed; restoring $1" >&2
+	cp -p "$1" "$SERVER_CONF" || die "rollback failed; restore $1 by hand"
+	die "rolled back"
+}
 
 # Prints "name pubkey ip" per peer. Name comes from the '# peer: NAME' comment.
 parse_peers() {
@@ -162,17 +175,14 @@ cmd_add() {
 	parse_peers | awk '{print $2}' | grep -qxF "$pub" && die "public key already in use"
 	((psk)) && presk=$(wg genpsk)
 
-	backup
+	local bak
+	bak=$(backup)
 	{
 		printf '\n# peer: %s (added %s)\n[Peer]\nPublicKey = %s\n' "$name" "$(date +%F)" "$pub"
 		[[ -n "$presk" ]] && printf 'PresharedKey = %s\n' "$presk"
 		printf 'AllowedIPs = %s/32\n' "$ip"
 	} >>"$SERVER_CONF"
-	apply || {
-		echo "apply failed; restoring backup" >&2
-		cp -p "$(ls -t "$SERVER_CONF".bak-* | head -1)" "$SERVER_CONF"
-		die "rolled back"
-	}
+	apply || roll_back "$bak"
 
 	local spub
 	spub=$(wg show "$WG_IF" public-key)
@@ -208,7 +218,8 @@ cmd_remove() {
 		read -r -p "Remove peer '$name'? [y/N] " a
 		[[ "$a" =~ ^[Yy]$ ]] || die "aborted"
 	fi
-	backup
+	local bak
+	bak=$(backup)
 	# Drop the comment line plus the following [Peer] block that belongs to NAME.
 	awk -v n="$name" '
     { lines[NR]=$0 }
@@ -224,7 +235,7 @@ cmd_remove() {
     }' "$SERVER_CONF" >"$SERVER_CONF.new"
 	chmod --reference="$SERVER_CONF" "$SERVER_CONF.new"
 	mv "$SERVER_CONF.new" "$SERVER_CONF"
-	apply || die "apply failed; restore from $SERVER_CONF.bak-*"
+	apply || roll_back "$bak"
 	rm -f "$CLIENT_DIR/$name.conf"
 	echo "Removed '$name'."
 }

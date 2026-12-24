@@ -97,10 +97,13 @@ load helpers
 	grep -q 'peer: alice' "$STUB_WG_DIR/wg0.conf"
 }
 
-@test "AC-09: a failed apply during remove exits with an error" {
+@test "AC-09: a failed apply during remove restores the backup and exits with an error" {
+	cp "$STUB_WG_DIR/wg0.conf" "$T/before"
 	STUB_SYNC_FAIL=1 run_wgpeer remove alice --yes
 	[ "$status" -eq 1 ]
-	[[ "$output" == *"apply failed"* ]]
+	[[ "$output" == *"rolled back"* ]]
+	cmp "$T/before" "$STUB_WG_DIR/wg0.conf"
+	[ "$(stat -c '%a' "$STUB_WG_DIR/wg0.conf")" = 600 ]
 }
 
 @test "AC-10: list shows name, address and last handshake" {
@@ -352,4 +355,13 @@ load helpers
 	[ "$status" -eq 0 ]
 	[ "$(stat -c '%a' "$STUB_WG_DIR/clients")" = 700 ]
 	[ "$(stat -c '%a' "$STUB_WG_DIR/clients/bob.conf")" = 600 ]
+}
+
+@test "AC-08: a failed apply restores the backup made by this run, not an older one" {
+	touch -d '2026-01-01' "$STUB_WG_DIR/wg0.conf.bak-20260101-000000"
+	echo stale >"$STUB_WG_DIR/wg0.conf.bak-20991231-235959"
+	cp "$STUB_WG_DIR/wg0.conf" "$T/before"
+	STUB_SYNC_FAIL=1 run_wgpeer add bob
+	[ "$status" -eq 1 ]
+	cmp "$T/before" "$STUB_WG_DIR/wg0.conf"
 }
