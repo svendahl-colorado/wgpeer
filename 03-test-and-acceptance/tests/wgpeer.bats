@@ -1,0 +1,213 @@
+#!/usr/bin/env bats
+# Acceptance tests for wgpeer: one test (or more) per AC in 01-requirements/SPEC.md (02-04).
+# Run as root: wsl -d Ubuntu -u root -- bats -r 03-test-and-acceptance/tests
+
+load helpers
+
+@test "AC-01: add NAME generates keys, takes the next free address and applies live" {
+	run_wgpeer add bob
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"Added 'bob' at 10.6.0.3."* ]]
+	grep -Eq '^# peer: bob \(added [0-9]{4}-[0-9]{2}-[0-9]{2}\)$' "$STUB_WG_DIR/wg0.conf"
+	grep -qx "PublicKey = $CLIENT_PUB" "$STUB_WG_DIR/wg0.conf"
+	grep -qx 'AllowedIPs = 10.6.0.3/32' "$STUB_WG_DIR/wg0.conf"
+	grep -q '^syncconf wg0 ' "$STUB_LOG"
+	grep -qx "PrivateKey = $CLIENT_PRIV" "$STUB_WG_DIR/clients/bob.conf"
+	grep -qx 'Address = 10.6.0.3/32' "$STUB_WG_DIR/clients/bob.conf"
+	grep -qx "PublicKey = $SERVER_PUB" "$STUB_WG_DIR/clients/bob.conf"
+	[ "$(stat -c '%a' "$STUB_WG_DIR/clients/bob.conf")" = 600 ]
+}
+
+@test "AC-02: add --pubkey uses the given key and stores no private key" {
+	run_wgpeer add pc --pubkey "$OTHER_PUB"
+	[ "$status" -eq 0 ]
+	grep -qx "PublicKey = $OTHER_PUB" "$STUB_WG_DIR/wg0.conf"
+	grep -qx 'PrivateKey = <PASTE CLIENT PRIVATE KEY>' "$STUB_WG_DIR/clients/pc.conf"
+	[[ "$output" == *"No private key stored"* ]]
+}
+
+@test "AC-03: add refuses a malformed public key" {
+	run_wgpeer add pc --pubkey not-a-key
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"invalid public key"* ]]
+}
+
+@test "AC-04: add refuses a duplicate name" {
+	run_wgpeer add alice
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"peer 'alice' already exists"* ]]
+}
+
+@test "AC-04: add refuses an address already in use" {
+	run_wgpeer add bob --ip 10.6.0.2
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"10.6.0.2 already in use"* ]]
+}
+
+@test "AC-04: add refuses a public key already in use" {
+	run_wgpeer add bob --pubkey "$ALICE_PUB"
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"public key already in use"* ]]
+}
+
+@test "AC-05: add --ip uses the given address" {
+	run_wgpeer add bob --ip 10.6.0.50
+	[ "$status" -eq 0 ]
+	grep -qx 'AllowedIPs = 10.6.0.50/32' "$STUB_WG_DIR/wg0.conf"
+}
+
+@test "AC-06: add --psk writes the preshared key into the server and client blocks" {
+	run_wgpeer add bob --psk
+	[ "$status" -eq 0 ]
+	grep -qx "PresharedKey = $PSK" "$STUB_WG_DIR/wg0.conf"
+	grep -qx "PresharedKey = $PSK" "$STUB_WG_DIR/clients/bob.conf"
+}
+
+@test "AC-07: add backs up the server config first, keeping its mode" {
+	run_wgpeer add bob
+	[ "$status" -eq 0 ]
+	backup=$(compgen -G "$STUB_WG_DIR/wg0.conf.bak-*")
+	[[ "$backup" =~ wg0\.conf\.bak-[0-9]{8}-[0-9]{6}$ ]]
+	[ "$(stat -c '%a' "$backup")" = 600 ]
+	[ "$(grep -c 'peer: bob' "$backup")" = 0 ]
+}
+
+@test "AC-08: a failed apply during add restores the backup and exits with an error" {
+	cp "$STUB_WG_DIR/wg0.conf" "$T/before"
+	STUB_SYNC_FAIL=1 run_wgpeer add bob
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"rolled back"* ]]
+	cmp "$T/before" "$STUB_WG_DIR/wg0.conf"
+}
+
+@test "AC-09: remove --yes removes the block, applies and deletes the client config" {
+	run_wgpeer add bob
+	run_wgpeer remove bob --yes
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"Removed 'bob'."* ]]
+	[ "$(grep -c 'peer: bob' "$STUB_WG_DIR/wg0.conf")" = 0 ]
+	grep -q 'peer: alice' "$STUB_WG_DIR/wg0.conf"
+	[ ! -e "$STUB_WG_DIR/clients/bob.conf" ]
+}
+
+@test "AC-09: remove asks first and stops on no" {
+	run env PATH="$T/bin:$PATH" WGPEER_CONF="$T/etc/wgpeer.conf" bash -c "echo n | bash '$WGPEER_SRC' remove alice"
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"aborted"* ]]
+	grep -q 'peer: alice' "$STUB_WG_DIR/wg0.conf"
+}
+
+@test "AC-09: a failed apply during remove exits with an error" {
+	STUB_SYNC_FAIL=1 run_wgpeer remove alice --yes
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"apply failed"* ]]
+}
+
+@test "AC-10: list shows name, address and last handshake" {
+	echo "$ALICE_PUB $(($(date +%s) - 150))" >"$STUB_HANDSHAKES"
+	run_wgpeer list
+	[ "$status" -eq 0 ]
+	[[ "${lines[0]}" =~ ^NAME\ +IP\ +HANDSHAKE$ ]]
+	[[ "${lines[1]}" =~ ^alice\ +10\.6\.0\.2\ +2\ min\ ago$ ]]
+}
+
+@test "AC-10: list shows never for a peer with no handshake" {
+	run_wgpeer list
+	[ "$status" -eq 0 ]
+	[[ "${lines[1]}" =~ ^alice\ +10\.6\.0\.2\ +never$ ]]
+}
+
+@test "AC-11: show prints the saved client config" {
+	run_wgpeer add bob
+	run_wgpeer show bob
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"Address = 10.6.0.3/32"* ]]
+}
+
+@test "AC-11: qr pipes the saved client config to qrencode" {
+	run_wgpeer add bob
+	run_wgpeer qr bob
+	[ "$status" -eq 0 ]
+	[[ "${lines[0]}" == "QR(-t ansiutf8)" ]]
+	[[ "$output" == *"Address = 10.6.0.3/32"* ]]
+}
+
+@test "AC-12: a peer command refuses to run when not root" {
+	nr=$(mktemp -d /tmp/wgpeer-nonroot.XXXXXX)
+	chmod 755 "$nr"
+	cp "$WGPEER_SRC" "$nr/wgpeer"
+	chmod 755 "$nr/wgpeer"
+	run runuser -u nobody -- env PATH="$T/bin:$PATH" bash "$nr/wgpeer" list
+	rm -r "$nr"
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"run as root (sudo)"* ]]
+}
+
+@test "AC-12: a peer command refuses to run when wg is missing" {
+	rm "$T/bin/wg"
+	run env PATH="$T/bin:/usr/bin:/bin" WGPEER_CONF="$T/etc/wgpeer.conf" bash "$WGPEER_SRC" list
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"missing command: wg"* ]]
+}
+
+@test "AC-12: a peer command refuses to run when the server config is missing" {
+	rm "$STUB_WG_DIR/wg0.conf"
+	run_wgpeer list
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"wg0.conf not found"* ]]
+}
+
+@test "AC-12: a peer command refuses to run when SaveConfig = true" {
+	sed -i 's/^ListenPort.*/&\nSaveConfig = true/' "$STUB_WG_DIR/wg0.conf"
+	run_wgpeer list
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"SaveConfig=true is set"* ]]
+}
+
+@test "AC-13: add refuses a name with characters outside A-Za-z0-9._-" {
+	run_wgpeer add 'bad name'
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"name must match"* ]]
+}
+
+@test "AC-13: add refuses a name longer than 32 characters" {
+	run_wgpeer add "$(printf 'a%.0s' {1..33})"
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"name must match"* ]]
+}
+
+@test "AC-14: add refuses a server address that is not a /24" {
+	sed -i 's|^Address = .*|Address = 10.6.0.1/16|' "$STUB_WG_DIR/wg0.conf"
+	run_wgpeer add bob
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"only /24 server addresses supported"* ]]
+}
+
+@test "AC-14: add refuses when no address is free" {
+	fill_subnet
+	run_wgpeer add bob
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"no free address in 10.6.0.0/24"* ]]
+}
+
+@test "AC-14: add refuses when ENDPOINT is not set" {
+	write_settings
+	run_wgpeer add bob
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"ENDPOINT not set"* ]]
+}
+
+@test "AC-15: settings come from WGPEER_CONF, with the documented defaults" {
+	run_wgpeer add bob
+	[ "$status" -eq 0 ]
+	grep -qx 'Endpoint = vpn.test:51820' "$STUB_WG_DIR/clients/bob.conf"
+	grep -qx 'AllowedIPs = 0.0.0.0/0, ::/0' "$STUB_WG_DIR/clients/bob.conf"
+	grep -qx 'PersistentKeepalive = 25' "$STUB_WG_DIR/clients/bob.conf"
+	[ "$(grep -c '^DNS' "$STUB_WG_DIR/clients/bob.conf")" = 0 ]
+}
+
+@test "AC-15: without WGPEER_CONF the settings file is /etc/wgpeer.conf" {
+	run env -u WGPEER_CONF bash "$WGPEER_SRC" --help
+	[ "$status" -eq 0 ]
+	[[ "$output" == *"Settings come from /etc/wgpeer.conf"* ]]
+}
