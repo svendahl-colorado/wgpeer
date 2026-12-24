@@ -313,3 +313,29 @@ load helpers
 	[ "$status" -eq 1 ]
 	[[ "$output" == *"--ip must end in 2 to 254"* ]]
 }
+
+@test "T01: refuses a settings file when a folder higher up is writable by others" {
+	mkdir -p "$T/up/etc"
+	chmod 777 "$T/up"
+	chmod 755 "$T/up/etc"
+	cp -p "$T/etc/wgpeer.conf" "$T/up/etc/wgpeer.conf"
+	run env PATH="$T/bin:$PATH" WGPEER_CONF="$T/up/etc/wgpeer.conf" bash "$WGPEER_SRC" list
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"/up must not be writable by group or others"* ]]
+}
+
+@test "T01: allows a root-owned sticky folder higher up, such as /tmp" {
+	mkdir -p "$T/sticky/etc"
+	chmod 1777 "$T/sticky"
+	chmod 755 "$T/sticky/etc"
+	cp -p "$T/etc/wgpeer.conf" "$T/sticky/etc/wgpeer.conf"
+	run env PATH="$T/bin:$PATH" WGPEER_CONF="$T/sticky/etc/wgpeer.conf" bash "$WGPEER_SRC" list
+	[ "$status" -eq 0 ]
+}
+
+@test "T01: sources the resolved path, not a path through a symbolic link" {
+	ln -s "$T/etc" "$T/etc-link"
+	run env PATH="$T/bin:$PATH" WGPEER_CONF="$T/etc-link/wgpeer.conf" bash "$WGPEER_SRC" list
+	[ "$status" -eq 0 ]
+	[[ "${lines[1]}" =~ ^alice ]]
+}

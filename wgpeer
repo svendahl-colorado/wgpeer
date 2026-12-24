@@ -18,24 +18,36 @@ die() {
 need() { command -v "$1" >/dev/null || die "missing command: $1"; }
 
 # The settings file is sourced as root, so anyone who can change it can run code as root (T01).
-# Refuse it unless it and its folder are root's alone. A missing file means the defaults.
+# Refuse it unless it and every folder up to / are root's alone, so nobody can swap the file or a
+# folder between this check and the source. A root-owned sticky folder such as /tmp is allowed:
+# others can't rename entries they don't own there. Prints the resolved path to source, or
+# nothing when the file doesn't exist (the defaults apply).
 check_settings_file() {
-	local f=$1 p owner mode
+	local f=$1 dir p owner mode sticky_dir
 	[[ "$f" == /* ]] || die "settings file must be an absolute path: $f"
 	[[ -e "$f" || -L "$f" ]] || return 0
 	[[ ! -L "$f" ]] || die "settings file must not be a symbolic link: $f"
 	[[ -f "$f" ]] || die "settings file is not a regular file: $f"
-	for p in "$f" "$(dirname "$f")"; do
-		read -r owner mode <<<"$(stat -c '%u %a' "$p")"
+	dir=$(realpath -e -- "$(dirname -- "$f")") || die "cannot resolve the folder of $f"
+	f="${dir%/}/$(basename -- "$f")"
+	p=$f
+	while :; do
+		read -r owner mode <<<"$(stat -c '%u %a' -- "$p")"
 		[[ "$owner" == 0 ]] || die "$p must be owned by root"
-		((8#$mode & 8#022)) && die "$p must not be writable by group or others"
+		sticky_dir=0
+		[[ "$p" != "$f" ]] && ((8#$mode & 8#1000)) && sticky_dir=1
+		if ((8#$mode & 8#022)) && ((! sticky_dir)); then
+			die "$p must not be writable by group or others"
+		fi
+		[[ "$p" == / ]] && break
+		p=$(dirname -- "$p")
 	done
-	return 0
+	echo "$f"
 }
 
-check_settings_file "$CONF_FILE"
+SETTINGS=$(check_settings_file "$CONF_FILE")
 # shellcheck disable=SC1090
-[[ -e "$CONF_FILE" ]] && source "$CONF_FILE"
+[[ -n "$SETTINGS" ]] && source "$SETTINGS"
 [[ "$WG_IF" =~ ^[a-zA-Z0-9_=+.-]{1,15}$ ]] || die "WG_IF must match [a-zA-Z0-9_=+.-]{1,15} (wg-quick's rule)"
 [[ "$WG_DIR" == /* ]] || die "WG_DIR must be an absolute path"
 
