@@ -1,0 +1,6 @@
+{
+  "$comment": "svendahl project settings (rule 03-85, hooks/stop-checks.js). stopChecks run at the end of a turn when files changed, after the user approved them with hooks/approve.js; a change here needs a new approval. Each command is an argument array run without a shell from the project root. 'bash -n' is left to CI: on Windows 'bash' can resolve to WSL's System32\\bash.exe instead of Git Bash, and shellcheck already reports parse errors. shfmt is not here yet: the script is not shfmt-formatted (shfmt -d exits 1, 2026-12-23); that is modernize's work.",
+  "stopChecks": [
+    { "name": "lint", "command": ["shellcheck", "-x", "--severity=warning", "wgpeer"], "timeoutSeconds": 60 }
+  ]
+}
