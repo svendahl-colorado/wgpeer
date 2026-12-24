@@ -269,3 +269,47 @@ load helpers
 	[ "$status" -eq 1 ]
 	[[ "$output" == *"WG_DIR must be an absolute path"* ]]
 }
+
+@test "T03: add refuses an --ip with a newline in it" {
+	run_wgpeer add bob --ip $'10.6.0.5\nAllowedIPs = 0.0.0.0/0'
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"--ip must be an address in 10.6.0.0/24"* ]]
+	[ "$(grep -c 'peer: bob' "$STUB_WG_DIR/wg0.conf")" = 0 ]
+}
+
+@test "T03: add refuses an --ip that adds a second route" {
+	run_wgpeer add bob --ip '10.6.0.5/32, 0.0.0.0/0'
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"--ip must be an address in 10.6.0.0/24"* ]]
+}
+
+@test "T03: add refuses an --ip outside the server's /24" {
+	run_wgpeer add bob --ip 10.7.0.5
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"--ip must be an address in 10.6.0.0/24"* ]]
+}
+
+@test "T03: add refuses an --ip with a leading zero" {
+	run_wgpeer add bob --ip 10.6.0.010
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"--ip must be an address in 10.6.0.0/24"* ]]
+}
+
+@test "T03: add refuses the broadcast address .255" {
+	run_wgpeer add bob --ip 10.6.0.255
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"--ip must end in 2 to 254"* ]]
+}
+
+@test "AC-17: add refuses the server's own address" {
+	sed -i 's|^Address = .*|Address = 10.6.0.9/24|' "$STUB_WG_DIR/wg0.conf"
+	run_wgpeer add bob --ip 10.6.0.9
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"--ip is the server's own address"* ]]
+}
+
+@test "AC-17: add refuses .1" {
+	run_wgpeer add bob --ip 10.6.0.1
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"--ip must end in 2 to 254"* ]]
+}

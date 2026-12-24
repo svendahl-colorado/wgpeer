@@ -105,6 +105,19 @@ next_ip() {
 	die "no free address in $base.0/24"
 }
 
+# An --ip value goes straight into AllowedIPs, so it must be one host in the server's /24 (T03).
+# No leading zeros: 10.6.0.010 would slip past the duplicate check for 10.6.0.10.
+check_ip() {
+	local ip=$1 addr base host
+	addr=$(server_addr)
+	[[ "$addr" == */24 ]] || die "only /24 server addresses supported (found '$addr')"
+	base=${addr%.*}
+	host=${ip##*.}
+	[[ "${ip%.*}" == "$base" && "$host" =~ ^[1-9][0-9]{0,2}$ ]] || die "--ip must be an address in $base.0/24, such as $base.10"
+	((host >= 2 && host <= 254)) || die "--ip must end in 2 to 254"
+	[[ "$ip" != "${addr%/*}" ]] || die "--ip is the server's own address"
+}
+
 cmd_add() {
 	local name=${1:-}
 	shift || true
@@ -123,7 +136,7 @@ cmd_add() {
 		*) die "unknown option $1" ;; esac; done
 	[[ -n "$ENDPOINT" ]] || die "ENDPOINT not set in $CONF_FILE"
 	parse_peers | awk '{print $1}' | grep -qx "$name" && die "peer '$name' already exists"
-	[[ -n "$ip" ]] || ip=$(next_ip)
+	if [[ -n "$ip" ]]; then check_ip "$ip"; else ip=$(next_ip); fi
 	parse_peers | awk '{print $3}' | grep -qx "$ip" && die "$ip already in use"
 
 	local priv="" presk=""
