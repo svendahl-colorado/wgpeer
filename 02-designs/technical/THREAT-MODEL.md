@@ -2,7 +2,8 @@
 
 > svendahl core/02-design.md sections 5 and 6. Baseline from the code at cc71927, approved
 > 2026-12-23; updated by the modernize batch (G1 to G5) on 2026-12-24. Every threat ID has a test
-> that names it (`03-test-and-acceptance/tests/wgpeer.bats`).
+> that names it (`03-test-and-acceptance/tests/wgpeer.bats`). T04 was added by the review round on
+> 2026-12-30.
 
 ## 1. What are we working on?
 
@@ -37,7 +38,7 @@ cryptography itself.
 | settings file -> wgpeer (root) | `/etc/wgpeer.conf` or `$WGPEER_CONF`, **sourced as bash** | whoever can write the file or a folder above it -> root | absolute path, not a symbolic link; the file and every folder up to `/` owned by root and not writable by group or others (a root-owned sticky folder is allowed); the resolved, checked path is sourced; then `WG_IF` must match wg-quick's pattern and `WG_DIR` must be absolute |
 | operator arguments -> `wg0.conf` | name, `--pubkey`, `--ip` | operator (via sudo) -> root-owned config | name regex; key regex; `--ip` must be one host, .2 to .254, in the server's /24, no leading zeros, not the server's own address |
 | wgpeer -> filesystem | private keys in client configs, backups, `wg0.conf.new` | root -> any user who can read `WG_DIR` | `umask 077` set once at the start; `cp -p` for backups; `chmod --reference` on the `.new` file |
-| wgpeer -> live interface | `wg syncconf` of the stripped config | root -> kernel | apply result checked; on failure both `add` and `remove` restore the backup this run made |
+| wgpeer -> live interface | `wg syncconf` of the stripped config | root -> kernel | `wg-quick strip` runs first on `SERVER_CONF` and its failure or empty output fails the apply; apply result checked; on failure both `add` and `remove` restore the backup this run made |
 
 ## 2. What can go wrong? (STRIDE per crossing)
 
@@ -48,7 +49,9 @@ cryptography itself.
 - **Filesystem:** Information disclosure: a key file written under a loose umask can be read by
   other users (M2); client private keys stay on the server by design without `--pubkey`.
 - **Live interface:** Denial of service: a failed apply that left the edited file in place could
-  take the VPN down at the next restart.
+  take the VPN down at the next restart; and `wg syncconf` given empty input (a failed `wg-quick
+  strip` inside `<(...)`) is no error: it asks the kernel to replace all peers with none and zero
+  the key and port (wireguard-tools v1.0.20260223 `setconf.c`, `config.c`; kernel effect inferred).
 - Spoofing and Repudiation: not applicable beyond root (no network input, no users of its own).
 
 ## 3. What are we going to do about it?
@@ -58,6 +61,7 @@ cryptography itself.
 | T01 | A settings file someone else can change runs code as root | E, T | `check_settings_file` (G1): path, owner and mode of the file and every folder up to `/`; the checked path is sourced | `T01: refuses a settings file writable by group or others`, `... in a folder writable by others`, `... not owned by root`, `... given as a relative path`, `... that is a symbolic link`, `... when a folder higher up is writable by others`, `T01: the settings file is not sourced when it is refused`, `T01: allows a root-owned sticky folder higher up`, `T01: sources the resolved path` |
 | T02 | A key file or temporary file is readable by other users | I | `umask 077` at the start (G3); client configs 600; `cp -p` backups | `T02: remove writes files with umask 077, whatever the caller's umask`, `T02: add writes the client config and its folder owner-only` |
 | T03 | An unvalidated `--ip` corrupts `wg0.conf` | T, D | `check_ip` (G2) | `T03: add refuses an --ip with a newline in it`, `... that adds a second route`, `... outside the server's /24`, `... with a leading zero`, `... the broadcast address .255` |
+| T04 | A failed or empty `wg-quick strip` makes syncconf drop every peer while wgpeer reports success | D | `apply` strips first and fails on an error or empty output; the rollback restores the backup (review round, 2026-12-30) | `T04: a failed wg-quick strip during add rolls back ...`, `... during remove ...`, `T04: empty wg-quick strip output is a failed apply ...`, `T04: add applies the config in WG_DIR ...` |
 
 ## 4. ASVS 5.0.0 decisions (V11 and V13, Levels 1 and 2; trigger `secrets`, rule 03-10)
 
@@ -89,7 +93,7 @@ C). Level 3 items are out of scope at Lite.
 
 - Reviewed: baseline approved by Steven Lindahl, 2026-12-23; this update is reviewed in the
   modernize batch's review round.
-- Every ID has a passing test: yes, T01 to T03 (`bats -r 03-test-and-acceptance/tests`).
+- Every ID has a passing test: yes, T01 to T04 (`bats -r 03-test-and-acceptance/tests`).
 
 ## Known limits (accepted)
 

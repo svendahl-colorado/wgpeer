@@ -19,7 +19,7 @@
 | 06-21 | yearly review of keys and grants (W10) | first review not done | — | Steven Lindahl | 2026-12-23 | 2027-03-31 | active |
 | 06-22 | development machine hardening confirmed (W11) | not checked | Windows updates (unverified) | Steven Lindahl | 2026-12-23 | 2027-03-31 | active |
 | 06-43 | git backups outside the code host (W12) | houndy backup plan paused | a local clone on houndy | Steven Lindahl | 2026-12-23 | 2027-03-31 | active |
-| 03-72 | a script past about 200 lines becomes Python (G19) | `wgpeer` is 294 lines after shfmt and the G1 to G4 fixes (172 before); Sven chose to keep bash | ShellCheck at warning level and shfmt in CI; a bats test for every acceptance criterion and threat | Steven Lindahl | 2026-12-23 | 2027-06-30 | active |
+| 03-72 | a script past about 200 lines becomes Python (G19) | `wgpeer` is 303 lines after shfmt, the G1 to G4 fixes and the review round (172 before); Sven chose to keep bash | ShellCheck at warning level and shfmt in CI; a bats test for every acceptance criterion and threat | Steven Lindahl | 2026-12-23 | 2027-06-30 | active |
 
 ## Notes
 - W1 to W12 are workspace or account gaps; they are fixed in a separate workspace session, not in

@@ -35,8 +35,9 @@ Every run: set `umask 077`, check the settings file and every folder above it (A
 checked path, then check `WG_IF` and `WG_DIR`.
 
 `add`: check the name, refuse duplicates, pick or take the address, generate or check the key,
-back up the server config, append the block, apply with `wg syncconf WG_IF <(wg-quick strip
-WG_IF)` so existing sessions stay up, then write the client config with the server's public key
+back up the server config, append the block, apply (run `wg-quick strip` on the
+server config, stop if it fails or prints nothing, then `wg syncconf WG_IF` on its output, so
+existing sessions stay up), then write the client config with the server's public key
 from `wg show`. A second `add` with the same name is refused. If the apply fails, the backup this
 run made is copied back. If the run is interrupted after the append and before the apply, the server config
 holds the new block but the live interface doesn't; the next `add` sees the name as taken.
@@ -65,6 +66,7 @@ All errors print `wgpeer: <message>` on stderr and exit 1.
 | bad `--ip` (AC-17) | `--ip must be an address in 10.6.0.0/24, such as 10.6.0.10` / `--ip must end in 2 to 254` / `--ip is the server's own address` | pick an address in the server's /24 |
 | no endpoint | `ENDPOINT not set in /etc/wgpeer.conf` | set it |
 | not /24, or full | `only /24 server addresses supported ...` / `no free address in ...` | — |
+| backup copy failed | `backup failed: PATH.bak-...` | free disk space; nothing was changed |
 | apply failed on add or remove | `apply failed; restoring PATH.bak-...` then `rolled back` | check `wg-quick strip` output; the file is back as it was |
 | rollback copy failed | `rollback failed; restore PATH.bak-... by hand` | copy that backup over `wg0.conf` |
 | unknown peer | `no peer named 'NAME'` / `no saved config for 'NAME'` | check `wgpeer list` |

@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own); a newline or a second route could otherwise be written into `wg0.conf`.
 - `umask 077` is set once at the start, so `remove` no longer writes `wg0.conf.new`, which holds
   the server private key, under the caller's umask.
+- A failed or empty `wg-quick strip` no longer reaches `wg syncconf`, which would have dropped
+  every peer while wgpeer reported success; strip now reads the file in `WG_DIR` that wgpeer
+  edits, not always `/etc/wireguard`.
 
 ### Fixed
 
@@ -24,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instead of the most recently touched file.
 - The duplicate checks in `add` and the peer lookup in `remove` could give a wrong answer under
   `pipefail` (ShellCheck SC2337).
+- A failed backup copy stops `add` and `remove` before the config is changed.
+- Peer names are matched exactly: `remove a.b` no longer matches a peer named `axb`.
 
 ### Added
 

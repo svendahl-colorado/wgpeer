@@ -223,3 +223,32 @@ Decided by Steven Lindahl, 2026-12-23: every recommendation above accepted.
 | G10 | waive until 2027-06-30 ([WAIVERS.md](../WAIVERS.md)) | 2026-12-23 |
 | G19 | keep bash; waiver row if the script passes 200 lines | 2026-12-23 |
 | W1 to W12 | waive until 2027-03-31; fix in a separate workspace session | 2026-12-23 |
+
+## Review round (modernize step 5, base 944ed94, head c6f5510, 2026-12-30)
+
+Five reviewers: svendahl conformance and security, pr-review-toolkit code, silent-failure and
+test-coverage. Decided by Steven Lindahl, 2026-12-30: fix 1 to 6 in this batch (commit 84ede8b);
+keep a97f4ee (the SC2337 fix, outside the plan) as approved unplanned scope; 7 becomes G20 to G28
+for the next batch.
+
+| # | Finding | Decision |
+|---|---|---|
+| 1 | `apply` lost a failed `wg-quick strip`; empty input to syncconf drops every peer; strip ignored `WG_DIR` (new threat T04) | fixed |
+| 2 | `bak=$(backup)` ran with `set -e` off, so a failed copy went unnoticed (regression from G4) | fixed |
+| 3 | `grep -qx` treated a peer name as a pattern (`a.b` matched `axb`) | fixed |
+| 4 | AC-08 said "the newest backup" | reworded |
+| 5 | two tests could read the host's `/etc/wgpeer.conf`; one wrote `/tmp/x` | fixed |
+| 6 | no test of what was applied, of a peer after the removed one, or of a newline in `--pubkey` | tests added |
+| 7 | the smaller items below | next batch |
+
+| Gap | Rule | Finding (next batch) |
+|---|---|---|
+| G20 | 03-06 | `roll_back` restores the file but doesn't re-apply it |
+| G21 | 03-06 | a settings file whose last command fails exits with no message |
+| G22 | 03-06 | a failure after the peer is live (server key, client config write) gives no message |
+| G23 | 03-06 | `list` shows every peer as `never` when `wg show` fails |
+| G24 | 03-06 | the `remove` prompt exits silently with no terminal |
+| G25 | 03-06 | `show` and `qr` report any failure as "no saved config" |
+| G26 | 03-04 | `WG_DIR` gets no owner or mode check (the `.new` file and backups have fixed names) |
+| G27 | 03-06 | no lock; two runs in one second share a backup name |
+| G28 | 03-03 | a missing value after `--pubkey` or `--ip` exits silently; `remove` ignores unknown arguments |
