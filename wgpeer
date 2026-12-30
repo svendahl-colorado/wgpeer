@@ -85,12 +85,21 @@ preflight() {
 
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "name must match [A-Za-z0-9._-], max 32 chars"; }
 
-apply() { bash -c "wg syncconf '$WG_IF' <(wg-quick strip '$WG_IF')"; }
+# Applies the server config live without dropping sessions. Strip runs first, on the file wgpeer
+# edits: inside <(...) its failure would be lost, and syncconf treats empty input as "no peers"
+# (T04). The stripped text holds the server private key; it is never printed.
+apply() {
+	local stripped
+	stripped=$(wg-quick strip "$SERVER_CONF") || return 1
+	[[ -n "$stripped" ]] || return 1
+	wg syncconf "$WG_IF" <(printf '%s\n' "$stripped")
+}
+
 # Copies the server config aside, keeping its mode, and prints the copy's path.
 backup() {
 	local b
 	b="$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)"
-	cp -p "$SERVER_CONF" "$b"
+	cp -p "$SERVER_CONF" "$b" || die "backup failed: $b"
 	echo "$b"
 }
 
@@ -162,7 +171,7 @@ cmd_add() {
 			;;
 		*) die "unknown option $1" ;; esac; done
 	[[ -n "$ENDPOINT" ]] || die "ENDPOINT not set in $CONF_FILE"
-	grep -qx "$name" < <(parse_peers | awk '{print $1}') && die "peer '$name' already exists"
+	grep -qxF "$name" < <(parse_peers | awk '{print $1}') && die "peer '$name' already exists"
 	if [[ -n "$ip" ]]; then check_ip "$ip"; else ip=$(next_ip); fi
 	grep -qx "$ip" < <(parse_peers | awk '{print $3}') && die "$ip already in use"
 
@@ -213,7 +222,7 @@ cmd_remove() {
 	valid_name "$name"
 	local yes=0
 	[[ "${1:-}" == "--yes" ]] && yes=1
-	grep -qx "$name" < <(parse_peers | awk '{print $1}') || die "no peer named '$name'"
+	grep -qxF "$name" < <(parse_peers | awk '{print $1}') || die "no peer named '$name'"
 	if ((! yes)); then
 		read -r -p "Remove peer '$name'? [y/N] " a
 		[[ "$a" =~ ^[Yy]$ ]] || die "aborted"

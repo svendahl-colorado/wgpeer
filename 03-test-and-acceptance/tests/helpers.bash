@@ -61,7 +61,11 @@ esac
 STUB
 	cat >"$T/bin/wg-quick" <<'STUB'
 #!/usr/bin/env bash
-[[ "$1" == strip ]] && grep -v '^Address' "$STUB_WG_DIR/$2.conf"
+# Like wg-quick, strip needs an existing file; STUB_STRIP_FAIL and STUB_STRIP_EMPTY fake a failure.
+[[ "$1" == strip && -f "$2" ]] || exit 1
+[[ -z "${STUB_STRIP_FAIL:-}" ]] || exit 1
+[[ -z "${STUB_STRIP_EMPTY:-}" ]] || exit 0
+grep -v '^Address' "$2"
 STUB
 	cat >"$T/bin/qrencode" <<'STUB'
 #!/usr/bin/env bash
@@ -102,6 +106,12 @@ fill_subnet() {
 	for n in $(seq 3 254); do
 		printf '\n# peer: p%s\n[Peer]\nPublicKey = X%042d=\nAllowedIPs = 10.6.0.%s/32\n' "$n" "$n" "$n"
 	done >>"$STUB_WG_DIR/wg0.conf"
+}
+
+# Puts a cp first on PATH that fails, to fake a full or read-only disk (root ignores modes).
+fail_cp() {
+	printf '#!/usr/bin/env bash\nexit 1\n' >"$T/bin/cp"
+	chmod 755 "$T/bin/cp"
 }
 
 run_wgpeer() {

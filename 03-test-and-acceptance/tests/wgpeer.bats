@@ -140,7 +140,7 @@ load helpers
 	chmod 755 "$nr"
 	cp "$WGPEER_SRC" "$nr/wgpeer"
 	chmod 755 "$nr/wgpeer"
-	run runuser -u nobody -- env PATH="$T/bin:$PATH" bash "$nr/wgpeer" list
+	run runuser -u nobody -- env PATH="$T/bin:$PATH" WGPEER_CONF="$T/etc/none.conf" bash "$nr/wgpeer" list
 	rm -r "$nr"
 	[ "$status" -eq 1 ]
 	[[ "$output" == *"run as root (sudo)"* ]]
@@ -210,9 +210,7 @@ load helpers
 }
 
 @test "AC-15: without WGPEER_CONF the settings file is /etc/wgpeer.conf" {
-	run env -u WGPEER_CONF bash "$WGPEER_SRC" --help
-	[ "$status" -eq 0 ]
-	[[ "$output" == *"Settings come from /etc/wgpeer.conf"* ]]
+	grep -qx 'CONF_FILE="${WGPEER_CONF:-/etc/wgpeer.conf}"' "$WGPEER_SRC"
 }
 
 @test "T01: refuses a settings file writable by group or others" {
@@ -260,10 +258,11 @@ load helpers
 }
 
 @test "AC-16: refuses an interface name outside wg-quick's pattern" {
-	write_settings "WG_IF=\"wg0'; touch /tmp/x; '\""
+	write_settings "WG_IF=\"wg0'; touch $T/x; '\""
 	run_wgpeer list
 	[ "$status" -eq 1 ]
 	[[ "$output" == *"WG_IF must match"* ]]
+	[ ! -e "$T/x" ]
 }
 
 @test "AC-16: refuses a relative WG_DIR" {
@@ -363,5 +362,78 @@ load helpers
 	cp "$STUB_WG_DIR/wg0.conf" "$T/before"
 	STUB_SYNC_FAIL=1 run_wgpeer add bob
 	[ "$status" -eq 1 ]
+	cmp "$T/before" "$STUB_WG_DIR/wg0.conf"
+}
+
+@test "T04: a failed wg-quick strip during add rolls back and applies nothing" {
+	cp "$STUB_WG_DIR/wg0.conf" "$T/before"
+	STUB_STRIP_FAIL=1 run_wgpeer add bob
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"rolled back"* ]]
+	cmp "$T/before" "$STUB_WG_DIR/wg0.conf"
+	[ "$(grep -c syncconf "$STUB_LOG")" = 0 ]
+	[ ! -e "$STUB_WG_DIR/clients/bob.conf" ]
+}
+
+@test "T04: a failed wg-quick strip during remove rolls back and applies nothing" {
+	cp "$STUB_WG_DIR/wg0.conf" "$T/before"
+	STUB_STRIP_FAIL=1 run_wgpeer remove alice --yes
+	[ "$status" -eq 1 ]
+	cmp "$T/before" "$STUB_WG_DIR/wg0.conf"
+	[ "$(grep -c syncconf "$STUB_LOG")" = 0 ]
+}
+
+@test "T04: empty wg-quick strip output is a failed apply, not an empty config" {
+	STUB_STRIP_EMPTY=1 run_wgpeer add bob
+	[ "$status" -eq 1 ]
+	[ "$(grep -c syncconf "$STUB_LOG")" = 0 ]
+}
+
+@test "T04: add applies the config in WG_DIR, with bob and without Address" {
+	run_wgpeer add bob
+	[ "$status" -eq 0 ]
+	grep -qx "PublicKey = $CLIENT_PUB" "$STUB_WG_DIR/applied"
+	grep -qx "PublicKey = $ALICE_PUB" "$STUB_WG_DIR/applied"
+	[ "$(grep -c '^Address' "$STUB_WG_DIR/applied")" = 0 ]
+}
+
+@test "AC-09: remove applies a config without the removed peer" {
+	run_wgpeer remove alice --yes
+	[ "$status" -eq 0 ]
+	[ "$(grep -c "$ALICE_PUB" "$STUB_WG_DIR/applied")" = 0 ]
+	grep -qx 'PrivateKey = TESTONLY' "$STUB_WG_DIR/applied"
+}
+
+@test "AC-09: removing a peer keeps the whole block of the peer after it" {
+	run_wgpeer add bob
+	run_wgpeer remove alice --yes
+	[ "$status" -eq 0 ]
+	[ "$(grep -c 'peer: alice' "$STUB_WG_DIR/wg0.conf")" = 0 ]
+	grep -q '^# peer: bob ' "$STUB_WG_DIR/wg0.conf"
+	grep -qx "PublicKey = $CLIENT_PUB" "$STUB_WG_DIR/wg0.conf"
+	grep -qx 'AllowedIPs = 10.6.0.3/32' "$STUB_WG_DIR/wg0.conf"
+}
+
+@test "AC-09: remove matches the name exactly, so a.b doesn't match axb" {
+	run_wgpeer add axb
+	run_wgpeer remove a.b --yes
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"no peer named 'a.b'"* ]]
+	grep -q '^# peer: axb ' "$STUB_WG_DIR/wg0.conf"
+}
+
+@test "AC-03: add refuses a public key with a second line in it" {
+	run_wgpeer add pc --pubkey "$OTHER_PUB"$'\nAllowedIPs = 0.0.0.0/0'
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"invalid public key"* ]]
+	[ "$(grep -c '0.0.0.0/0' "$STUB_WG_DIR/wg0.conf")" = 0 ]
+}
+
+@test "AC-07: add stops before changing the config when the backup fails" {
+	cp "$STUB_WG_DIR/wg0.conf" "$T/before"
+	fail_cp
+	run_wgpeer add bob
+	[ "$status" -eq 1 ]
+	[[ "$output" == *"backup failed"* ]]
 	cmp "$T/before" "$STUB_WG_DIR/wg0.conf"
 }
