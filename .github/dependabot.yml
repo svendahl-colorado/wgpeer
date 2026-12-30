@@ -1,0 +1,14 @@
+# Keep the SHA-pinned actions current (05-11, 05-18). Dependabot alerts don't cover SHA-pinned
+# actions, so these version updates are the control. The tools pinned inside `run:` steps in
+# ci.yml are bumped by hand.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    groups:
+      actions:
+        patterns: ["*"]
