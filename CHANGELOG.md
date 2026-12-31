@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-30
+
 ### Security
 
 - Refuse a settings file that anyone but root could change: a relative path, a symbolic link, or a
@@ -40,3 +42,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The script is formatted with shfmt. CI pins actions/checkout, ShellCheck, shfmt and bats-core by
   commit or hash, and runs the tests.
+
+[Unreleased]: https://github.com/svendahl-colorado/wgpeer/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/svendahl-colorado/wgpeer/releases/tag/v1.0.0
