@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034 # the variables are used by the test files
 # Shared setup: every test gets its own server config, settings file and stub state.
 bats_require_minimum_version 1.5.0
 

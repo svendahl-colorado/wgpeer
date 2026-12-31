@@ -2,7 +2,10 @@
 # Stand-in for wg(8). Live state lives in $STUB_STATE; failures are switched on by files there.
 set -euo pipefail
 
-to_key() { sha256sum | cut -c1-64 | sed 's/../\\x&/g' | { read -r escaped; printf '%b' "$escaped"; } | base64; }
+to_key() { sha256sum | cut -c1-64 | sed 's/../\\x&/g' | {
+  read -r escaped
+  printf '%b' "$escaped"
+} | base64; }
 
 next_key() {
   local n=0
