@@ -52,7 +52,7 @@ T01 to T03 are the top three. "Gap" marks a control that is missing or incomplet
 
 | ID | Threat | STRIDE | Controls now, and gaps | Test needed | Exists now |
 |---|---|---|---|---|---|
-| T01 | Another local account reads keys at rest | I, S | New client files are 600 in a 700 directory; backups keep the server config's mode. Gap: `wg0.conf.new` gets the default mode until it is changed; existing files and directories keep looser modes | `test_t01_no_secret_file_readable_by_others`: every file holding a key, temporary ones included, is owner-only from creation | no |
+| T01 | Another local account reads keys at rest | I, S | Everything wgpeer writes is owner-only from creation; `add` and `remove` tighten a server config, backup, client file or client folder that others can read | `test_t01_no_secret_file_readable_by_others`: every file holding a key, temporary ones included, is owner-only from creation | yes |
 | T02 | A failed live change drops peers, or leaves file and live state different | T, D | The new config is checked and applied before it replaces the old one; on failure the old peers are applied again and the file is untouched; a lock stops two runs at once | `test_t02_failed_apply_changes_nothing`: with `wg-quick strip` or `wg syncconf` failing, nothing is sent live and the file is unchanged | yes |
 | T03 | A removed device keeps access | E | `remove` changes the file only after the live change worked and the live peers match; names are matched exactly, and an ambiguous config or name is refused | `test_t03_remove_revokes_or_reports`: `Removed` is printed only when the peer is gone from file and live config | yes |
 | T04 | Code in the settings file runs as root | E, T | The README installs it owned by root with mode 644. Gap: wgpeer does not check owner or mode | `test_t04_refuses_unsafe_settings_file`: a settings file others can write is refused | no |
@@ -75,7 +75,7 @@ wgpeer has no cryptography of its own; `wg` and the kernel do it. Statuses appro
 | 11.4.2, 11.4.4 (passwords) | n/a | No passwords |
 | 13.1.1 (communication needs) | met | wgpeer opens no network connection; it calls local tools only |
 | 13.2.1, 13.2.3 to 13.2.5 (service credentials, outbound allowlists) | n/a | No back-end services and no outbound calls |
-| 13.2.2, 13.3.2 (least privilege) | gap | Root is needed to change WireGuard; file modes are incomplete (T01) |
+| 13.2.2, 13.3.2 (least privilege) | met | Root is needed to change WireGuard; key files are owner-only (T01) |
 | 13.3.1 (secrets management) | gap | Plain files, because `wg-quick` reads its keys from one. Needs a decision or a waiver (also 06-14) |
 | 13.4.1 (no source control data deployed) | met | The README installs the single script |
 | 13.4.2 to 13.4.5 (debug, web server) | n/a | No web server or debug mode |

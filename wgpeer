@@ -2,6 +2,7 @@
 # wgpeer - small peer manager for a wg-quick WireGuard server.
 # Usage: sudo wgpeer {add|remove|list|show|qr} ...   (see --help)
 set -euo pipefail
+umask 077 # nearly everything written here holds a key
 
 CONF_FILE="${WGPEER_CONF:-/etc/wgpeer.conf}"
 WG_IF="wg0"
@@ -81,9 +82,23 @@ apply() { # TEXT FILE
   [[ "$(sort <<<"$live")" == "$(sort <<<"$want")" ]]
 }
 
+# Files that hold keys are for root only, whoever or whatever made them.
+protect() {
+  local file mode
+  for file in "$SERVER_CONF" "$SERVER_CONF".bak-* "$CLIENT_DIR"/*.conf; do
+    [[ -f "$file" ]] || continue
+    mode=$(stat -L -c %a "$file")
+    ((8#$mode & 077)) || continue
+    chmod 600 "$file"
+    echo "wgpeer: $file could be read by others; mode set to 600" >&2
+  done
+  [[ ! -d "$CLIENT_DIR" ]] || chmod 700 "$CLIENT_DIR"
+}
+
 # Start a copy of the server config to edit. It sits beside the real file, so that the final
 # rename is atomic, and is called WG_IF.conf because wg-quick strip accepts no other name.
 stage() {
+  protect
   TARGET=$(readlink -f -- "$SERVER_CONF")
   STAGE=$(mktemp -d "${TARGET%/*}/.wgpeer.XXXXXX") || die "cannot create a temporary directory"
   NEW="$STAGE/$WG_IF.conf"
@@ -294,8 +309,8 @@ cmd_add() {
   check_stage "$(cut -d $'\037' -f 3-5 <<<"$peers")"$'\n'"$added"
 
   local out="$CLIENT_DIR/$name.conf"
-  umask 077
   mkdir -p "$CLIENT_DIR"
+  chmod 700 "$CLIENT_DIR"
   {
     echo "[Interface]"
     echo "PrivateKey = ${priv:-<PASTE CLIENT PRIVATE KEY>}"

@@ -1,7 +1,8 @@
 # Shared setup: every test gets its own server config, settings file and stub state.
 bats_require_minimum_version 1.5.0
 
-WGPEER="$BATS_TEST_DIRNAME/../../wgpeer"
+# WGPEER_UNDER_TEST points the suite at another copy, to see a test fail on an older one.
+WGPEER="${WGPEER_UNDER_TEST:-$BATS_TEST_DIRNAME/../../wgpeer}"
 # Public keys in the valid 44-character form.
 KEY_A="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 KEY_B="BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA="

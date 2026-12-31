@@ -28,7 +28,8 @@ the caller's rights, so only root should be able to change it.
   accepts both, backs up the old one (`wg0.conf.bak-YYYYMMDD-HHMMSS-XXXXXX`), applies the new one with `wg syncconf`, checks that the live
   peers match it, and only then renames it into place. If any step fails, the server config is not
   touched and the old peers are applied again. Peers added by hand with `wg set` are not in the file,
-  so a change removes them.
+  so a change removes them. Before a change, a server config, backup or client config that others can
+  read is set to mode 600, with a message, and `clients/` to 700.
 - **Second run:** adding an existing name or removing a missing one is refused.
 - **If interrupted:** the server config is either the old or the new one, never a part of one. If
   the live peers already changed, run the same command again. A `.wgpeer.*` directory may be left in
