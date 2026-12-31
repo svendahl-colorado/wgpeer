@@ -2,6 +2,7 @@
   "$comment": "svendahl stop checks (rule 03-85). Approve with the framework's hooks/approve.js; a change here needs a new approval.",
   "stopChecks": [
     { "name": "syntax", "command": ["bash", "-n", "wgpeer"], "timeoutSeconds": 60 },
-    { "name": "lint", "command": ["shellcheck", "-x", "--severity=warning", "wgpeer"], "timeoutSeconds": 60 }
+    { "name": "lint", "command": ["shellcheck", "-x", "--severity=warning", "wgpeer"], "timeoutSeconds": 60 },
+    { "name": "format", "command": ["shfmt", "-d", "-i", "2", "wgpeer"], "timeoutSeconds": 60 }
   ]
 }
