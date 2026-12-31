@@ -1,0 +1,11 @@
+# Keeps the pinned actions current. ShellCheck, shfmt and bats-core are pinned by hand in ci.yml.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
