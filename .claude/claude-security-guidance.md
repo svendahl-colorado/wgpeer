@@ -1,4 +1,4 @@
-<!-- svendahl:begin v0.2.2 -->
+<!-- svendahl:begin v0.2.3 -->
 ## svendahl security rules (generated)
 
 Profile lite; triggers secrets, personal-data; stacks bash, github-actions.

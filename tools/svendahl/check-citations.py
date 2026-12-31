@@ -30,7 +30,14 @@ Fetch safety (SSRF): only https, on every hop, with the host in a plain form (sp
 URL globbing off (--globoff). Redirects are followed by this tool, at most 5,
 and each hop's host must resolve only to public addresses (no loopback, private, link-local,
 reserved or multicast); curl is pinned to the checked address and never follows redirects
-itself (--proto =https --proto-redir =https --max-redirs 0 --resolve).
+itself (--proto =https --proto-redir =https --max-redirs 0 --resolve). The user's curl config file
+and proxy variables are ignored (-q, --noproxy), because a proxy would look the host up itself and
+skip the pin; on a network that allows only a proxy, pages report COULD NOT LOAD. NAT64 addresses
+(64:ff9b::/96) are judged by the IPv4 address inside. Any other IPv6 address must be in global
+unicast (2000::/3) and not 6to4 or Teredo. A network's own NAT64 prefix can't be detected.
+
+curl and pdftotext are run by absolute path, taken only from absolute PATH folders outside the
+current folder and every repository around it (program), so a copy planted there never runs.
 
 Text is normalised before matching (HTML tags and entities stripped, PDFs via pdftotext, curly
 quotes and dashes folded, whitespace collapsed, case ignored). PDF text laid out in columns can
@@ -40,7 +47,8 @@ The evidence file shows that the tool ran on this plan text and found every quot
 proof against someone who writes the file by hand; see hooks/README.md.
 
 Needs: curl, and pdftotext for PDFs. Author: Steven Lindahl, 2026-12-04; --plan mode 2026-12-08;
-status, URL-echo and SSRF fixes 2026-12-17; URL globbing and host-form fix 2026-12-23.
+status, URL-echo and SSRF fixes 2026-12-17; URL globbing and host-form fix 2026-12-23; program
+path, curl config, proxy and IPv6 fixes 2026-12-31.
 """
 
 import datetime
@@ -58,6 +66,9 @@ import urllib.parse
 
 MIN_QUOTE = 20  # normalised characters; shorter quotes match too many pages by chance
 MAX_REDIRECTS = 5
+NAT64 = ipaddress.ip_network("64:ff9b::/96")  # RFC 6052: the last 32 bits are an IPv4 address
+GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")  # RFC 4291: what IANA assigns from
+RELAY_6TO4 = ipaddress.ip_network("192.88.99.0/24")  # deprecated by RFC 7526
 
 FOLD = {
     "’": "'", "‘": "'", "“": '"', "”": '"',
@@ -95,6 +106,62 @@ AUTHORITY = re.compile(rf"(?:\[[0-9a-f:.]+\]|{LABEL}(?:\.{LABEL})*)(?::[0-9]{{1,
 NUMERIC_LABEL = re.compile(r"0x[0-9a-f]*|[0-9]+", re.I | re.A)
 
 
+def inside(path: str, folder: str) -> bool:
+    path, folder = os.path.normcase(path), os.path.normcase(folder)
+    return path == folder or path.startswith(os.path.join(folder, ""))
+
+
+def untrusted_folders() -> list[str]:
+    """The current folder, and every repository around it or around this file."""
+    found = [os.path.realpath(os.getcwd())]
+    for start in (found[0], os.path.dirname(os.path.realpath(__file__))):
+        folder = start
+        while True:  # to the top: a submodule or nested worktree sits inside another one
+            if os.path.exists(os.path.join(folder, ".git")):
+                found.append(folder)
+            if os.path.dirname(folder) == folder:
+                break
+            folder = os.path.dirname(folder)
+    return found
+
+
+def program(name: str) -> str:
+    """The absolute path of a program on PATH, never one from an untrusted folder (CWE-427: a bare
+    name lets Windows run a copy in the current folder). Exits when there is none.
+
+    The home folder and a drive root are matched exactly, not with everything under them, so a
+    run from there (or a home folder that is a repository) still finds programs under them. Any
+    other current folder excludes all it holds, except Windows' System32: only an administrator
+    can put a file there, and an elevated prompt opens in it."""
+    home = os.path.realpath(os.path.expanduser("~"))
+    folders = untrusted_folders()
+    system32 = ""
+    if os.name == "nt":
+        system32 = os.path.realpath(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32"))
+
+    def untrusted(path: str) -> bool:
+        path = os.path.realpath(path)
+        if os.path.normcase(path) == os.path.normcase(system32):
+            return False
+        for folder in folders:
+            exact = os.path.dirname(folder) == folder or os.path.normcase(folder) == os.path.normcase(home)
+            if inside(path, folder) and (not exact or inside(folder, path)):
+                return True
+        return False
+
+    # Only .exe on Windows: a .bat or .cmd would hand the URL to cmd.exe.
+    filename = name + ".exe" if os.name == "nt" else name
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        if not os.path.isabs(entry) or (os.name == "nt" and not os.path.splitdrive(entry)[0]):
+            continue
+        path = os.path.join(entry, filename)
+        if (os.path.isfile(path) and os.access(path, os.X_OK)
+                and not untrusted(entry) and not untrusted(os.path.dirname(os.path.realpath(path)))):
+            return path
+    sys.exit(f"{name} not found: it must be in an absolute PATH folder outside the current folder "
+             "and repository")
+
+
 def split_url(url: str) -> urllib.parse.SplitResult:
     """Split an https URL, or raise Refused when curl could take it to a host other than the one
     Python reads from it."""
@@ -129,9 +196,17 @@ def public_address(host: str, port: int) -> str:
         raise Refused(f"cannot resolve {host}")
     for a in addrs:
         ip = ipaddress.ip_address(a.split("%", 1)[0])
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-            ip = ip.ipv4_mapped
-        if not ip.is_global or ip.is_multicast:
+        special = False
+        if isinstance(ip, ipaddress.IPv6Address):
+            if ip.ipv4_mapped:
+                ip = ip.ipv4_mapped
+            elif ip in NAT64:
+                ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+            else:
+                # An allow-list: site-local, IPv4-compatible and IPv4-translated addresses all
+                # pass is_global, which also differs between Python versions.
+                special = ip not in GLOBAL_UNICAST or bool(ip.sixtofour or ip.teredo)
+        if special or ip in RELAY_6TO4 or not ip.is_global or ip.is_multicast:
             raise Refused(f"{host} resolves to a non-public address")
     return addrs[0]
 
@@ -151,7 +226,9 @@ def fetch(url: str, raw: str) -> str:
         addr = public_address(parts.hostname, port)
         pin = f"[{addr}]" if ":" in addr else addr
         r = subprocess.run(
-            ["curl", "-s", "--globoff", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "0",
+            # -q must stay first: curl reads its config file unless it is.
+            [program("curl"), "-q", "--noproxy", "*", "-s", "--globoff",
+             "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "0",
              "--max-time", "40", "--resolve", f"{parts.hostname}:{port}:{pin}",
              "-o", raw, "-w", "%{http_code} %{redirect_url}", url],
             capture_output=True, text=True, check=False,
@@ -164,8 +241,8 @@ def fetch(url: str, raw: str) -> str:
 
 
 def page_text(cache: str, url: str) -> tuple[str, str]:
-    # The "v2" prefix keeps pages cached by the old fetcher (open redirects) from being trusted.
-    key = hashlib.md5(("v2 " + url).encode()).hexdigest()[:10]
+    # The version prefix keeps pages cached by an older, less safe fetcher from being trusted.
+    key = hashlib.md5(("v3 " + url).encode()).hexdigest()[:10]
     raw, txt = os.path.join(cache, key + ".raw"), os.path.join(cache, key + ".txt")
     if not os.path.exists(txt):
         if os.path.exists(raw):
@@ -181,7 +258,7 @@ def page_text(cache: str, url: str) -> tuple[str, str]:
             with open(raw, "rb") as f:
                 data = f.read()
         if data[:4] == b"%PDF":
-            subprocess.run(["pdftotext", raw, txt], check=False)
+            subprocess.run([program("pdftotext"), raw, txt], check=False)
             if not os.path.exists(txt):
                 open(txt, "w", encoding="utf-8").close()
         else:
