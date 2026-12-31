@@ -77,7 +77,7 @@ apply() { # TEXT FILE
   local live want
   wg syncconf "$WG_IF" <(printf '%s\n' "$1") || return 1
   live=$(wg show "$WG_IF" peers) || return 1
-  want=$(parse_peers "$2" | awk '{print $2}') || return 1
+  want=$(parse_peers "$2" | field 4) || return 1
   [[ "$(sort <<<"$live")" == "$(sort <<<"$want")" ]]
 }
 
@@ -88,6 +88,14 @@ stage() {
   STAGE=$(mktemp -d "${TARGET%/*}/.wgpeer.XXXXXX") || die "cannot create a temporary directory"
   NEW="$STAGE/$WG_IF.conf"
   cp -p -- "$TARGET" "$NEW"
+}
+
+# The staged config must hold exactly the peers this change intends: name, key and addresses.
+check_stage() { # EXPECTED
+  local got
+  got=$(parse_peers "$NEW" | cut -d $'\037' -f 3-5) || die "cannot read the new config; nothing was changed"
+  [[ "$(sort <<<"$got")" == "$(grep . <<<"$1" | sort)" ]] ||
+    die "the new config is not what was intended; nothing was changed"
 }
 
 # Make the staged config live, then make it the server config. Any failure before that leaves the
@@ -108,19 +116,71 @@ commit_conf() {
   fi
   (($# == 0)) || mv -- "$1" "$2" || die "the peer is live but $2 could not be written"
 }
-backup() { cp -p "$TARGET" "$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)"; }
+backup() {
+  local file
+  file=$(mktemp "$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)-XXXXXX") && cp -p -- "$TARGET" "$file"
+}
 
-# Prints "name pubkey ip" per peer. Name comes from the '# peer: NAME' comment.
-parse_peers() {
-  awk '
-    /^[[:space:]]*#[[:space:]]*peer:/ { sub(/^[^:]*:[[:space:]]*/, ""); name=$1; next }
-    /^\[Peer\]/ { inpeer=1; pk=""; ip=""; next }
-    /^\[Interface\]/ { inpeer=0; name="" }
-    inpeer && /^[[:space:]]*PublicKey/ { sub(/^[^=]*=[[:space:]]*/, ""); pk=$1 }
-    inpeer && /^[[:space:]]*AllowedIPs/ { sub(/^[^=]*=[[:space:]]*/, ""); split($0, a, ","); ip=a[1]; gsub(/[ \t]/, "", ip); sub(/\/.*/, "", ip);
-      print (name==""?"(unnamed)":name), pk, ip; name="" }
+# One line per peer: first line, last line, name, public key and all AllowedIPs, separated by \037.
+# A name is a "# peer: NAME" comment directly above [Peer] or inside its block. A file that leaves
+# room for doubt is refused, naming the line, because a wrong guess removes the wrong device.
+parse_peers() { # [FILE]
+  awk -v file="${1:-$SERVER_CONF}" '
+    function fail(n, why) {
+      printf "wgpeer: %s line %d: %s; nothing was changed\n", file, n, why > "/dev/stderr"
+      failed = 1
+      exit 3
+    }
+    function flush() {
+      if (in_peer) printf "%d\037%d\037%s\037%s\037%s\n", first, last, name, key, ips
+      in_peer = 0
+    }
+    function no_loose_name() { if (wait) fail(wait, "it is not clear which peer this name belongs to") }
+    /^[[:space:]]*#[[:space:]]*peer:/ {
+      word = $0; sub(/^[^:]*:[[:space:]]*/, "", word); sub(/[[:space:]].*/, "", word)
+      if (word == "") next
+      no_loose_name()
+      pending = word; wait = NR; blank = 0
+      next
+    }
+    /^[[:space:]]*$/ { blank = 1; next }
+    /^[[:space:]]*#/ { next }
+    { line = $0; sub(/#.*/, "", line); gsub(/[[:space:]]/, "", line) }
+    tolower(line) == "[peer]" {
+      flush()
+      in_peer = 1; section = "peer"; first = NR; last = NR; name = ""; key = ""; ips = ""
+      if (wait) {
+        if (blank) no_loose_name()
+        name = pending; first = wait; wait = 0
+      }
+      next
+    }
+    tolower(line) == "[interface]" { no_loose_name(); flush(); section = "interface"; next }
+    section == "" || !index(line, "=") { fail(NR, "not a setting inside a section") }
+    section == "interface" { no_loose_name(); next }
+    {
+      if (wait) {
+        if (name != "") fail(wait, "this peer already has a name")
+        name = pending; wait = 0
+      }
+      last = NR
+      setting = tolower(substr(line, 1, index(line, "=") - 1))
+      value = substr(line, index(line, "=") + 1)
+      if (setting == "publickey") {
+        if (key != "") fail(NR, "a second PublicKey")
+        key = value
+      }
+      if (setting == "allowedips") ips = ips (ips == "" ? "" : ",") value
+    }
+    END { if (!failed) { no_loose_name(); flush() } }
   ' "${1:-$SERVER_CONF}"
 }
+
+# Column N of parse_peers output.
+field() { awk -F '\037' -v n="$1" '{ print $n }'; }
+
+# Is WORD one of the lines of LIST? Exact match, and no pipe for grep -q to break.
+has() { grep -qxF -e "$1" <<<"$2"; }
 
 # PrivateKey of the [Interface] section.
 server_key() {
@@ -133,23 +193,38 @@ server_key() {
   ' "$SERVER_CONF"
 }
 
-server_addr() { awk -F= '/^[[:space:]]*Address/ {gsub(/[ \t]/,"",$2); print $2; exit}' "$SERVER_CONF" | cut -d, -f1; }
+server_addr() {
+  awk '
+    { sub(/#.*/, "") }
+    tolower($0) ~ /^[[:space:]]*address[[:space:]]*=/ {
+      sub(/^[^=]*=/, ""); gsub(/[[:space:]]/, ""); split($0, list, ","); print list[1]; exit
+    }
+  ' "$SERVER_CONF"
+}
 
-next_ip() {
-  local addr base used n
-  addr=$(server_addr)
-  [[ "$addr" == */24 ]] || die "only /24 server addresses supported (found '$addr')"
-  base=${addr%.*}
-  used=$(
-    parse_peers | awk '{print $3}'
-    echo "${addr%/*}"
-  )
+# Last numbers of BASE taken by the server or a peer, including ranges narrower than the /24.
+used_hosts() { # BASE SERVER_IP PEERS
+  {
+    echo "$2"
+    field 5 <<<"$3" | tr ',' '\n'
+  } | awk -v base="$1" '
+    { n = split($0, part, "/"); mask = n > 1 ? part[2] + 0 : 32 }
+    mask < 25 || split(part[1], o, ".") != 4 || o[1] "." o[2] "." o[3] != base { next }
+    {
+      size = 2 ^ (32 - mask); start = int(o[4] / size) * size
+      for (i = start; i < start + size; i++) print i
+    }
+  '
+}
+
+next_ip() { # BASE USED
+  local n
   for n in $(seq 2 254); do
-    grep -qx "$base.$n" <<<"$used" || {
-      echo "$base.$n"; return
+    has "$n" "$2" || {
+      echo "$1.$n"; return
     }
   done
-  die "no free address in $base.0/24"
+  die "no free address in $1.0/24"
 }
 
 cmd_add() {
@@ -169,9 +244,18 @@ cmd_add() {
       ;;
     *) die "unknown option $1" ;; esac; done
   [[ -n "$ENDPOINT" ]] || die "ENDPOINT not set in $CONF_FILE"
-  parse_peers | awk '{print $1}' | grep -qx "$name" && die "peer '$name' already exists"
-  [[ -n "$ip" ]] || ip=$(next_ip)
-  parse_peers | awk '{print $3}' | grep -qx "$ip" && die "$ip already in use"
+  local peers addr base used
+  peers=$(parse_peers) || exit 1
+  has "$name" "$(field 3 <<<"$peers")" && die "peer '$name' already exists"
+  addr=$(server_addr)
+  base=${addr%.*}
+  used=$(used_hosts "$base" "${addr%/*}" "$peers")
+  if [[ -z "$ip" ]]; then
+    [[ "$addr" == */24 ]] || die "only /24 server addresses supported (found '$addr')"
+    ip=$(next_ip "$base" "$used")
+  elif [[ "${ip%.*}" == "$base" ]] && has "${ip##*.}" "$used"; then
+    die "$ip already in use"
+  fi
 
   local priv="" presk=""
   if [[ -z "$pub" ]]; then
@@ -179,7 +263,7 @@ cmd_add() {
     pub=$(wg pubkey <<<"$priv")
   fi
   [[ "$pub" =~ ^[A-Za-z0-9+/]{43}=$ ]] || die "invalid public key"
-  parse_peers | awk '{print $2}' | grep -qxF "$pub" && die "public key already in use"
+  has "$pub" "$(field 4 <<<"$peers")" && die "public key already in use"
   ((psk)) && presk=$(wg genpsk)
 
   local spriv spub
@@ -193,6 +277,9 @@ cmd_add() {
     [[ -z "$presk" ]] || printf 'PresharedKey = %s\n' "$presk"
     printf 'AllowedIPs = %s/32\n' "$ip"
   } >>"$NEW"
+  local added
+  added=$(printf '%s\037%s\037%s/32' "$name" "$pub" "$ip")
+  check_stage "$(cut -d $'\037' -f 3-5 <<<"$peers")"$'\n'"$added"
 
   local out="$CLIENT_DIR/$name.conf"
   umask 077
@@ -223,39 +310,53 @@ cmd_remove() {
   valid_name "$name"
   local yes=0
   [[ "${1:-}" == "--yes" ]] && yes=1
-  parse_peers | awk '{print $1}' | grep -qx "$name" || die "no peer named '$name'"
+  local peers match first last
+  peers=$(parse_peers) || exit 1
+  match=$(awk -F '\037' -v n="$name" '$3 "" == n ""' <<<"$peers")
+  [[ -n "$match" ]] || die "no peer named '$name'"
+  [[ "$match" != *$'\n'* ]] || die "more than one peer is named '$name'; rename one in $SERVER_CONF"
+  IFS=$'\037' read -r first last _ <<<"$match"
   if ((! yes)); then
     read -r -p "Remove peer '$name'? [y/N] " a
     [[ "$a" =~ ^[Yy]$ ]] || die "aborted"
   fi
   stage
-  # Drop the comment line plus the following [Peer] block that belongs to NAME.
-  awk -v n="$name" '
-    { lines[NR]=$0 }
+  # Drop the peer's lines, and the blank line in front of them.
+  awk -v s="$first" -v e="$last" '
+    { line[NR] = $0 }
     END {
-      i=1
-      while (i<=NR) {
-        if (lines[i] ~ /^[[:space:]]*#[[:space:]]*peer:[[:space:]]*/) {
-          t=lines[i]; sub(/^[^:]*:[[:space:]]*/, "", t); split(t, w, " ")
-          if (w[1]==n) { j=i+1; while (j<=NR && lines[j] !~ /^\[/ ) j++; if (j<=NR && lines[j] ~ /^\[Peer\]/) { j++; while (j<=NR && lines[j] !~ /^\[/ && lines[j] !~ /^[[:space:]]*#[[:space:]]*peer:/) j++; i=j; continue } }
-        }
-        print lines[i]; i++
-      }
-    }' "$TARGET" >"$NEW"
+      if (s > 1 && line[s - 1] ~ /^[[:space:]]*$/) s--
+      for (i = 1; i <= NR; i++) if (i < s || i > e) print line[i]
+    }
+  ' "$TARGET" >"$NEW"
+  check_stage "$(awk -F '\037' -v n="$name" '$3 "" != n ""' <<<"$peers" | cut -d $'\037' -f 3-5)"
   commit_conf
   rm -f "$CLIENT_DIR/$name.conf"
   echo "Removed '$name'."
 }
 
 cmd_list() {
-  local live
-  live=$(wg show "$WG_IF" latest-handshakes 2>/dev/null || true)
+  local peers live known=1 name key ips ip ts shake
+  peers=$(parse_peers) || exit 1
+  live=$(wg show "$WG_IF" latest-handshakes) || {
+    known=0
+    echo "wgpeer: cannot read the live state; handshakes are unknown" >&2
+  }
   printf '%-20s %-15s %s\n' NAME IP HANDSHAKE
-  parse_peers | while read -r n pk ip; do
-    ts=$(awk -v k="$pk" '$1==k {print $2}' <<<"$live")
-    if [[ -z "$ts" || "$ts" == 0 ]]; then h="never"; else h="$((($(date +%s) - ts) / 60)) min ago"; fi
-    printf '%-20s %-15s %s\n' "$n" "$ip" "$h"
-  done
+  [[ -n "$peers" ]] || return 0
+  while IFS=$'\037' read -r _ _ name key ips; do
+    ip=${ips%%,*}
+    ts=$(awk -v k="$key" '$1 "" == k "" { print $2 }' <<<"$live")
+    if ((! known)); then
+      shake=unknown
+    elif [[ -z "$ts" || "$ts" == 0 ]]; then
+      shake=never
+    else
+      shake="$((($(date +%s) - ts) / 60)) min ago"
+    fi
+    ip=${ip%%/*}
+    printf '%-20s %-15s %s\n' "${name:-(unnamed)}" "${ip:--}" "$shake"
+  done <<<"$peers"
 }
 
 cmd_show() {

@@ -25,7 +25,7 @@ the caller's rights, so only root should be able to change it.
   replaced on the device.
 - **remove:** asks; then makes the change (below) and deletes the saved client config.
 - **A change:** wgpeer builds the new server config beside the old one, checks that `wg-quick strip`
-  accepts both, backs up the old one, applies the new one with `wg syncconf`, checks that the live
+  accepts both, backs up the old one (`wg0.conf.bak-YYYYMMDD-HHMMSS-XXXXXX`), applies the new one with `wg syncconf`, checks that the live
   peers match it, and only then renames it into place. If any step fails, the server config is not
   touched and the old peers are applied again. Peers added by hand with `wg set` are not in the file,
   so a change removes them.
@@ -55,6 +55,8 @@ Messages start with `wgpeer: ` and go to standard error. Every error exits with 
 | `wg-quick strip` fails, or the config has no `PrivateKey` | `wg-quick strip cannot use the server config; nothing was changed` | fix the server config |
 | another run is changing the config | `another wgpeer run is changing DIR; try again` | wait, then run it again |
 | no such peer | `no peer named 'NAME'` | check `wgpeer list` |
+| name used twice | `more than one peer is named 'NAME'; rename one in PATH` | rename one in the server config |
+| the config can't be read for certain | `PATH line N: REASON; nothing was changed` | fix that line |
 | question not answered with `y` | `aborted` | nothing was changed |
 | no saved client config | `no saved config for 'NAME'` | remove and add the peer again |
 | unknown command | the usage text, on standard output | |
@@ -62,8 +64,10 @@ Messages start with `wgpeer: ` and go to standard error. Every error exits with 
 ## Limits
 - One server with an IPv4 /24 address, listed first in its `Address` line. Peers get one IPv4 address.
 - The server config needs its `PrivateKey` line; a key loaded by `PreUp` is not supported.
-- Peers written by hand need a `# peer: NAME` comment to have a name, with `PublicKey` before
-  `AllowedIPs` and the IPv4 address first; otherwise addresses in use may not be seen.
+- A peer written by hand gets a name from a `# peer: NAME` comment directly above `[Peer]` (no blank
+  line) or inside its block. A comment anywhere else, two names on one peer or a second `PublicKey`
+  is refused. An address inside another peer's /25 to /31 range counts as used. `list` shows the
+  first address of each peer.
 - One changing run at a time (`add`, `remove`); a second one is refused.
 - wgpeer never deletes backups.
 - It does not install WireGuard, start the interface, change firewall or DNS settings, edit or rename
