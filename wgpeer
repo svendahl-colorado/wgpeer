@@ -12,16 +12,37 @@ DNS=""      # optional, e.g. 10.6.0.1
 CLIENT_ALLOWED_IPS="0.0.0.0/0, ::/0"
 KEEPALIVE=25
 MTU="" # optional, e.g. 1280 for restrictive networks
-# shellcheck disable=SC1090
-[[ -r "$CONF_FILE" ]] && source "$CONF_FILE"
-
+# The default paths, for the help text; configure() sets them from the settings.
 SERVER_CONF="$WG_DIR/$WG_IF.conf"
 CLIENT_DIR="$WG_DIR/clients"
-
 die() {
   echo "wgpeer: $*" >&2; exit 1
 }
 need() { command -v "$1" >/dev/null || die "missing command: $1"; }
+
+# The settings file is shell code and runs as root. It is opened once, and the file that is checked
+# is the file that is run, so it cannot be swapped in between.
+load_settings() {
+  [[ -e "$CONF_FILE" ]] || return 0
+  local fd mode
+  [[ -f "$CONF_FILE" ]] || die "$CONF_FILE is not a regular file"
+  exec {fd}<"$CONF_FILE"
+  [[ -O "/dev/fd/$fd" ]] || die "$CONF_FILE must be owned by root; refusing to run it"
+  mode=$(stat -L -c %a "/dev/fd/$fd")
+  ((8#$mode & 022)) && die "$CONF_FILE can be written by others (mode $mode); refusing to run it"
+  # shellcheck disable=SC1090
+  source "/dev/fd/$fd"
+  exec {fd}<&-
+}
+
+# Settings come from the file only for commands that need them; help never runs it.
+configure() {
+  load_settings
+  [[ "$WG_IF" =~ ^[A-Za-z0-9_=+.-]{1,15}$ ]] || die "WG_IF is not a valid interface name"
+  [[ "$WG_DIR" == /* ]] || die "WG_DIR must be a full path"
+  SERVER_CONF="$WG_DIR/$WG_IF.conf"
+  CLIENT_DIR="$WG_DIR/clients"
+}
 
 STAGE="" # directory where the next server config is built
 cleanup() { [[ -z "$STAGE" ]] || rm -rf -- "$STAGE"; }
@@ -46,6 +67,7 @@ USAGE
 
 preflight() {
   [[ $(id -u) -eq 0 ]] || die "run as root (sudo)"
+  configure
   need wg
   need wg-quick
   need flock

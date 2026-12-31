@@ -16,8 +16,9 @@ Run as root, for example `sudo wgpeer list`. Only help works without root.
 | `wgpeer help`, `-h`, `--help`, or no command | none | usage text | |
 
 **Settings:** `/etc/wgpeer.conf`, or the file named in `WGPEER_CONF`. The README lists each setting
-and its default. Only `ENDPOINT` is required, and only by `add`. The file is run as shell code with
-the caller's rights, so only root should be able to change it.
+and its default. Only `ENDPOINT` is required, and only by `add`. The file is run as shell code, as root,
+so every command except help first checks that root owns it and nobody else can write it. `help`
+does not read it, so its text shows the default paths.
 
 ## Behaviour
 - **add:** checks the input; picks the address and keys; then makes the change (below) and writes
@@ -45,6 +46,8 @@ Messages start with `wgpeer: ` and go to standard error. Every error exits with 
 | no server config | `PATH not found` | set up the server first; check `WG_IF` |
 | `SaveConfig = true` | `SaveConfig=true is set; the file would be overwritten on shutdown. Set it to false first.` | check the file matches the live peers, then set it to `false` |
 | bad name | `name must match [A-Za-z0-9._-], max 32 chars` | choose another name |
+| unsafe settings file | `PATH must be owned by root; refusing to run it`, or `PATH can be written by others ...` | `chown root` and `chmod 644` it |
+| bad `WG_IF` or `WG_DIR` | `WG_IF is not a valid interface name`, or `WG_DIR must be a full path` | correct the setting |
 | `ENDPOINT` missing | `ENDPOINT not set in PATH` | set it in the settings file |
 | duplicate | `peer 'NAME' already exists`, `ADDRESS already in use` or `public key already in use` | choose another, or remove the old peer |
 | bad key | `invalid public key`, or `that is the server's own public key` | paste the 44-character key from the device |
