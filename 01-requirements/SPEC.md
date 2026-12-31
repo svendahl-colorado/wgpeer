@@ -34,9 +34,9 @@ file and the live peers different without saying so.
 ## Acceptance criteria
 AC-01 to AC-16 were inferred from the code by svendahl:analyst, and the product
 owner confirmed each on 2026-12-31 (01-21). AC-15 was changed and AC-17 to AC-20 added with the
-modernize plan. **No test exists today**; the Test column names the test each one needs (02-04).
+modernize plan. Each test in the Test column is in `03-test-and-acceptance/tests/` (02-04).
 
-| ID | Criterion (EARS) | Source | Test (to write) |
+| ID | Criterion (EARS) | Source | Test |
 |---|---|---|---|
 | AC-01 | When the operator runs `add NAME`, wgpeer shall add the peer to the server config, apply it without restarting the interface, and report the name, address and client config path. | Steven Lindahl (2026-12-31) | `test_ac01_add` |
 | AC-02 | When `--ip` is not given, wgpeer shall assign the lowest free address from .2 to .254 in the server's /24; if the server address is not a /24 or none is free, it shall refuse and change nothing. | Steven Lindahl (2026-12-31) | `test_ac02_next_address` |
@@ -59,9 +59,8 @@ modernize plan. **No test exists today**; the Test column names the test each on
 | AC-19 | If applying a removal fails, `remove` shall leave the server config unchanged, try to restore the live peers, and exit 1. | Steven Lindahl (2026-12-31) | `test_ac19_remove_rollback` |
 | AC-20 | If the server config can't be read unambiguously, wgpeer shall name the line and change nothing. | Steven Lindahl (2026-12-31) | `test_ac20_ambiguous_config` |
 
-**Known gaps:** the code meets these on the normal path only. AC-01, AC-03, AC-07, AC-08, AC-09,
-AC-11 and AC-12 have cases that fail today; they are to be handled as defects, not accepted
-behaviour.
+**Known gaps:** none open. The tests use stand-ins for `wg` and `wg-quick`; real WireGuard is checked
+by hand before a release.
 
 ## Dependencies
 - `bash`: the language of the script.

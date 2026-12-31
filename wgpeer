@@ -59,8 +59,8 @@ wgpeer - manage peers in $SERVER_CONF
   qr NAME                                           show client config as QR code
 
 Without --pubkey, a keypair is generated and the client config is saved in
-$CLIENT_DIR (mode 600); that is convenient but the private key briefly exists on
-the server. Prefer --pubkey with a key generated on the client device.
+$CLIENT_DIR (mode 600); that is convenient, but the private key stays on the
+server until the peer is removed. Prefer --pubkey with a key made on the device.
 Settings come from $CONF_FILE (see wgpeer.conf.example).
 USAGE
 }

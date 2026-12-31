@@ -1,7 +1,7 @@
 # wgpeer: threat model
 
 > One page (Lite with the `secrets` and `personal-data` triggers; svendahl core/02-design.md section
-> 5). Update it with every design change. Baseline of the code on 2026-12-31; **no tests exist yet**.
+> 5). Update it with every design change. Baseline 2026-12-31; updated with the fixes the same day.
 
 ## 1. What are we working on?
 **Assets:** the server private key; client private keys; preshared keys; access to the VPN; peer names
@@ -57,7 +57,7 @@ T01 to T03 are the top three. "Gap" marks a control that is missing or incomplet
 | T03 | A removed device keeps access | E | `remove` changes the file only after the live change worked and the live peers match; names are matched exactly, and an ambiguous config or name is refused | `test_t03_remove_revokes_or_reports`: `Removed` is printed only when the peer is gone from file and live config | yes |
 | T04 | Code in the settings file runs as root | E, T | The README installs it owned by root with mode 644, and wgpeer refuses any other owner or a file others can write | `test_t04_refuses_unsafe_settings_file`: a settings file others can write is refused | yes |
 | T05 | Bad input creates or edits the wrong peer | S, T | Name, key and address formats; exact duplicate checks; `add` refuses names that start with `-` | `test_t05_hostile_input_refused`: the server's address, addresses outside the /24, malformed addresses and option-like names are refused | yes |
-| T06 | Keys leak on the way to the device | I, S | `--pubkey` keeps the private key off the server; keys are not passed as arguments; only `show` and `qr` are meant to print them | `test_t06_keys_only_in_show_and_qr`: output and errors of `add`, `remove` and `list` contain no private or preshared key | no |
+| T06 | Keys leak on the way to the device | I, S | `--pubkey` keeps the private key off the server; keys are not passed as arguments; only `show` and `qr` are meant to print them | `test_t06_keys_only_in_show_and_qr`: output and errors of `add`, `remove` and `list` contain no private or preshared key | yes |
 
 If a key may have been exposed (06-17, 07-19): for a client, `remove` the peer and `add` it with a new
 key; for the server, replace its key and every client config, and delete old backups.
@@ -85,7 +85,7 @@ wgpeer has no cryptography of its own; `wg` and the kernel do it. Statuses appro
 
 ## 5. Did we do a good enough job?
 - Reviewed: approver (Steven Lindahl), 2026-12-31; no fresh-context review yet
-- Every ID has a passing test: no; T01 to T06 have none
+- Every ID has a passing test: yes (`03-test-and-acceptance/tests/`); real WireGuard is checked by hand
 
 ## Known limits (accepted by the approver, 2026-12-31)
 - Root on the server, or anyone with an unencrypted copy of its disk, can read every stored key.

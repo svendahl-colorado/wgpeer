@@ -79,5 +79,5 @@ Messages start with `wgpeer: ` and go to standard error. Every error exits with 
 - wgpeer never deletes backups.
 - It does not install WireGuard, start the interface, change firewall or DNS settings, edit or rename
   a peer, or deliver the config to the device.
-- The README says `add --pubkey` and `list` have been run on a live server, and that `remove`, `qr`,
-  `--psk` and the rollback have only been run against stubbed commands.
+- The tests use stand-ins for `wg` and `wg-quick`; behaviour on real WireGuard is checked by hand
+  before a release.
