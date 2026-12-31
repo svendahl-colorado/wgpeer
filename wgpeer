@@ -22,6 +22,10 @@ die() {
 }
 need() { command -v "$1" >/dev/null || die "missing command: $1"; }
 
+STAGE="" # directory where the next server config is built
+cleanup() { [[ -z "$STAGE" ]] || rm -rf -- "$STAGE"; }
+trap cleanup EXIT
+
 usage() {
   cat <<USAGE
 wgpeer - manage peers in $SERVER_CONF
@@ -43,6 +47,7 @@ preflight() {
   [[ $(id -u) -eq 0 ]] || die "run as root (sudo)"
   need wg
   need wg-quick
+  need flock
   [[ -f "$SERVER_CONF" ]] || die "$SERVER_CONF not found"
   if grep -Eiq '^\s*SaveConfig\s*=\s*true' "$SERVER_CONF"; then
     die "SaveConfig=true is set; the file would be overwritten on shutdown. Set it to false first."
@@ -51,8 +56,59 @@ preflight() {
 
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "name must match [A-Za-z0-9._-], max 32 chars"; }
 
-apply() { bash -c "wg syncconf '$WG_IF' <(wg-quick strip '$WG_IF')"; }
-backup() { cp -p "$SERVER_CONF" "$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)"; }
+# One changing run at a time, or one run could undo the other's change.
+lock() {
+  local fd
+  exec {fd}<"$WG_DIR"
+  flock -n "$fd" || die "another wgpeer run is changing $WG_DIR; try again"
+}
+
+# What wg would be given for a config file. Fails rather than hand on an unusable one: wg takes
+# empty input, or input without a PrivateKey, as an order to remove what is live.
+strip_conf() {
+  local out
+  out=$(wg-quick strip "$1") || return 1
+  printf '%s\n' "$out" | grep -Ei '^[[:space:]]*PrivateKey[[:space:]]*=' >/dev/null || return 1
+  printf '%s\n' "$out"
+}
+
+# Give stripped text to the interface, then check that the peers of FILE are the live ones.
+apply() { # TEXT FILE
+  local live want
+  wg syncconf "$WG_IF" <(printf '%s\n' "$1") || return 1
+  live=$(wg show "$WG_IF" peers) || return 1
+  want=$(parse_peers "$2" | awk '{print $2}') || return 1
+  [[ "$(sort <<<"$live")" == "$(sort <<<"$want")" ]]
+}
+
+# Start a copy of the server config to edit. It sits beside the real file, so that the final
+# rename is atomic, and is called WG_IF.conf because wg-quick strip accepts no other name.
+stage() {
+  TARGET=$(readlink -f -- "$SERVER_CONF")
+  STAGE=$(mktemp -d "${TARGET%/*}/.wgpeer.XXXXXX") || die "cannot create a temporary directory"
+  NEW="$STAGE/$WG_IF.conf"
+  cp -p -- "$TARGET" "$NEW"
+}
+
+# Make the staged config live, then make it the server config. Any failure before that leaves the
+# server config as it was. A second pair of arguments renames the client config into place.
+commit_conf() {
+  local old new undo="apply failed; the old peers were restored and nothing was changed"
+  old=$(strip_conf "$TARGET") || die "wg-quick strip cannot use the server config; nothing was changed"
+  new=$(strip_conf "$NEW") || die "wg-quick strip cannot use the new config; nothing was changed"
+  backup || die "backup failed; nothing was changed"
+  if ! apply "$new" "$NEW"; then
+    apply "$old" "$TARGET" ||
+      die "apply failed and the old peers could not be restored: the live peers may differ from $SERVER_CONF"
+    die "$undo"
+  fi
+  if ! mv -- "$NEW" "$TARGET"; then
+    apply "$old" "$TARGET" || die "the live peers may differ from $SERVER_CONF"
+    die "cannot write $SERVER_CONF; the old peers were restored"
+  fi
+  (($# == 0)) || mv -- "$1" "$2" || die "the peer is live but $2 could not be written"
+}
+backup() { cp -p "$TARGET" "$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)"; }
 
 # Prints "name pubkey ip" per peer. Name comes from the '# peer: NAME' comment.
 parse_peers() {
@@ -63,6 +119,17 @@ parse_peers() {
     inpeer && /^[[:space:]]*PublicKey/ { sub(/^[^=]*=[[:space:]]*/, ""); pk=$1 }
     inpeer && /^[[:space:]]*AllowedIPs/ { sub(/^[^=]*=[[:space:]]*/, ""); split($0, a, ","); ip=a[1]; gsub(/[ \t]/, "", ip); sub(/\/.*/, "", ip);
       print (name==""?"(unnamed)":name), pk, ip; name="" }
+  ' "${1:-$SERVER_CONF}"
+}
+
+# PrivateKey of the [Interface] section.
+server_key() {
+  awk '
+    { sub(/#.*/, "") }
+    /^[[:space:]]*\[/ { s = tolower($0); gsub(/[[:space:]]/, "", s) }
+    s == "[interface]" && tolower($0) ~ /^[[:space:]]*privatekey[[:space:]]*=/ {
+      sub(/^[^=]*=/, ""); gsub(/[[:space:]]/, ""); print; exit
+    }
   ' "$SERVER_CONF"
 }
 
@@ -115,20 +182,18 @@ cmd_add() {
   parse_peers | awk '{print $2}' | grep -qxF "$pub" && die "public key already in use"
   ((psk)) && presk=$(wg genpsk)
 
-  backup
+  local spriv spub
+  spriv=$(server_key)
+  [[ -n "$spriv" ]] || die "no PrivateKey in $SERVER_CONF; nothing was changed"
+  spub=$(printf '%s\n' "$spriv" | wg pubkey) || die "cannot derive the server's public key"
+
+  stage
   {
     printf '\n# peer: %s (added %s)\n[Peer]\nPublicKey = %s\n' "$name" "$(date +%F)" "$pub"
-    [[ -n "$presk" ]] && printf 'PresharedKey = %s\n' "$presk"
+    [[ -z "$presk" ]] || printf 'PresharedKey = %s\n' "$presk"
     printf 'AllowedIPs = %s/32\n' "$ip"
-  } >>"$SERVER_CONF"
-  apply || {
-    echo "apply failed; restoring backup" >&2
-    cp -p "$(ls -t "$SERVER_CONF".bak-* | head -1)" "$SERVER_CONF"
-    die "rolled back"
-  }
+  } >>"$NEW"
 
-  local spub
-  spub=$(wg show "$WG_IF" public-key)
   local out="$CLIENT_DIR/$name.conf"
   umask 077
   mkdir -p "$CLIENT_DIR"
@@ -145,7 +210,8 @@ cmd_add() {
     echo "Endpoint = $ENDPOINT"
     echo "AllowedIPs = $CLIENT_ALLOWED_IPS"
     echo "PersistentKeepalive = $KEEPALIVE"
-  } >"$out"
+  } >"$STAGE/client.conf"
+  commit_conf "$STAGE/client.conf" "$out"
   echo "Added '$name' at $ip. Client config: $out"
   [[ -z "$priv" ]] && echo "No private key stored (you supplied --pubkey); paste the client's private key into the config."
   return 0
@@ -162,7 +228,7 @@ cmd_remove() {
     read -r -p "Remove peer '$name'? [y/N] " a
     [[ "$a" =~ ^[Yy]$ ]] || die "aborted"
   fi
-  backup
+  stage
   # Drop the comment line plus the following [Peer] block that belongs to NAME.
   awk -v n="$name" '
     { lines[NR]=$0 }
@@ -175,10 +241,8 @@ cmd_remove() {
         }
         print lines[i]; i++
       }
-    }' "$SERVER_CONF" >"$SERVER_CONF.new"
-  chmod --reference="$SERVER_CONF" "$SERVER_CONF.new"
-  mv "$SERVER_CONF.new" "$SERVER_CONF"
-  apply || die "apply failed; restore from $SERVER_CONF.bak-*"
+    }' "$TARGET" >"$NEW"
+  commit_conf
   rm -f "$CLIENT_DIR/$name.conf"
   echo "Removed '$name'."
 }
@@ -209,11 +273,13 @@ case "${1:-}" in
 add)
   shift
   preflight
+  lock
   cmd_add "$@"
   ;;
 remove)
   shift
   preflight
+  lock
   cmd_remove "$@"
   ;;
 list)

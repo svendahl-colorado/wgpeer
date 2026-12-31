@@ -13,7 +13,7 @@ compromised dependency. Root on the server is trusted.
 **The secret's path:**
 | Secret | Created by | Stored in | Leaves by | Destroyed by |
 |---|---|---|---|---|
-| Server private key | the operator, outside wgpeer | `wg0.conf`; copied to each `wg0.conf.bak-*` and briefly to `wg0.conf.new` | `wg-quick strip` to `wg syncconf`, through a pipe | the operator; wgpeer never deletes backups |
+| Server private key | the operator, outside wgpeer | `wg0.conf`; copied to each `wg0.conf.bak-*` and briefly to the staging directory `.wgpeer.*` | `wg-quick strip` to `wg syncconf`, through a pipe | the operator; wgpeer never deletes backups |
 | Client private key (no `--pubkey`) | `wg genkey` on the server | `clients/NAME.conf` | `show`, `qr`, or the operator copying the file | `remove` |
 | Client private key (`--pubkey`) | the client device | never on the server | never | the device |
 | Preshared key (`--psk`) | `wg genpsk` on the server | `wg0.conf`, its backups, `clients/NAME.conf` | as for both files above | `remove`, except in backups |
@@ -24,7 +24,7 @@ compromised dependency. Root on the server is trusted.
 | C1 command line -> root process | name, address, public key | operator -> root | name and key format; the address format is not checked |
 | C2 settings file -> root process | shell code, run as root | whoever can write the file -> root | none in wgpeer; relies on file ownership and on `sudo` dropping `WGPEER_CONF` |
 | C3 root process -> disk | all stored secrets, peer names | root -> anyone the file modes allow | file modes |
-| C4 root process -> `wg`, `wg-quick`, kernel | the whole live configuration | root -> kernel | exit status of `wg syncconf` only |
+| C4 root process -> `wg`, `wg-quick`, kernel | the whole live configuration | root -> kernel | exit status of `wg-quick strip` and `wg syncconf`; the input has a `PrivateKey`; the live peers match the file afterwards |
 | C5 server -> client device | client config with its keys | operator -> family or friend | none; the operator chooses the channel |
 | C6 code host -> server | the script itself | GitHub, CI -> root | the operator's review; CI runs lint only |
 
@@ -53,8 +53,8 @@ T01 to T03 are the top three. "Gap" marks a control that is missing or incomplet
 | ID | Threat | STRIDE | Controls now, and gaps | Test needed | Exists now |
 |---|---|---|---|---|---|
 | T01 | Another local account reads keys at rest | I, S | New client files are 600 in a 700 directory; backups keep the server config's mode. Gap: `wg0.conf.new` gets the default mode until it is changed; existing files and directories keep looser modes | `test_t01_no_secret_file_readable_by_others`: every file holding a key, temporary ones included, is owner-only from creation | no |
-| T02 | A failed live change drops peers, or leaves file and live state different | T, D | Backup before each change; `add` rolls back when `wg syncconf` fails. Gap: a `wg-quick strip` failure is not noticed; the rollback can pick another backup | `test_t02_failed_apply_changes_nothing`: with `wg-quick strip` or `wg syncconf` failing, nothing is sent live and the file is unchanged | no |
-| T03 | A removed device keeps access | E | `remove` applies the change at once and exits 1 if that fails. Gap: the file no longer lists the peer although it may still be live; a wrong name can be reported as removed | `test_t03_remove_revokes_or_reports`: `Removed` is printed only when the peer is gone from file and live config | no |
+| T02 | A failed live change drops peers, or leaves file and live state different | T, D | The new config is checked and applied before it replaces the old one; on failure the old peers are applied again and the file is untouched; a lock stops two runs at once | `test_t02_failed_apply_changes_nothing`: with `wg-quick strip` or `wg syncconf` failing, nothing is sent live and the file is unchanged | yes |
+| T03 | A removed device keeps access | E | `remove` changes the file only after the live change worked and the live peers match. Gap: a wrong name can be reported as removed | `test_t03_remove_revokes_or_reports`: `Removed` is printed only when the peer is gone from file and live config | partly |
 | T04 | Code in the settings file runs as root | E, T | The README installs it owned by root with mode 644. Gap: wgpeer does not check owner or mode | `test_t04_refuses_unsafe_settings_file`: a settings file others can write is refused | no |
 | T05 | Bad input creates or edits the wrong peer | S, T | Name and key formats; duplicate checks. Gap: the address is not checked; names that look like options or contain a dot are mishandled | `test_t05_hostile_input_refused`: the server's address, addresses outside the /24, malformed addresses and option-like names are refused | no |
 | T06 | Keys leak on the way to the device | I, S | `--pubkey` keeps the private key off the server; keys are not passed as arguments; only `show` and `qr` are meant to print them | `test_t06_keys_only_in_show_and_qr`: output and errors of `add`, `remove` and `list` contain no private or preshared key | no |

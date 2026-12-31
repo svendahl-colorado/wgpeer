@@ -20,16 +20,19 @@ and its default. Only `ENDPOINT` is required, and only by `add`. The file is run
 the caller's rights, so only root should be able to change it.
 
 ## Behaviour
-- **add:** checks the input; picks the address and keys; backs up the server config; adds a
-  `# peer: NAME (added DATE)` comment and a `[Peer]` block; applies it with `wg syncconf`; then writes
+- **add:** checks the input; picks the address and keys; then makes the change (below) and writes
   `clients/NAME.conf`. With `--pubkey` that file holds `<PASTE CLIENT PRIVATE KEY>`, which must be
   replaced on the device.
-- **remove:** asks; backs up; deletes the comment and its `[Peer]` block; applies; deletes the saved
-  client config.
+- **remove:** asks; then makes the change (below) and deletes the saved client config.
+- **A change:** wgpeer builds the new server config beside the old one, checks that `wg-quick strip`
+  accepts both, backs up the old one, applies the new one with `wg syncconf`, checks that the live
+  peers match it, and only then renames it into place. If any step fails, the server config is not
+  touched and the old peers are applied again. Peers added by hand with `wg set` are not in the file,
+  so a change removes them.
 - **Second run:** adding an existing name or removing a missing one is refused.
-- **If interrupted:** the server config may already be changed while the live peers are not, and a
-  `wg0.conf.new` file may be left behind. The backup from before the change is beside the server
-  config as `wg0.conf.bak-YYYYMMDD-HHMMSS`.
+- **If interrupted:** the server config is either the old or the new one, never a part of one. If
+  the live peers already changed, run the same command again. A `.wgpeer.*` directory may be left in
+  `WG_DIR`; it holds keys, is readable by root only and can be deleted.
 
 ## Errors
 Messages start with `wgpeer: ` and go to standard error. Every error exits with 1.
@@ -47,8 +50,10 @@ Messages start with `wgpeer: ` and go to standard error. Every error exits with 
 | server is not a /24 | `only /24 server addresses supported (found 'ADDRESS')` | see Limits |
 | subnet is full | `no free address in BASE.0/24` | remove a peer |
 | unknown option to `add` | `unknown option OPTION` | see `wgpeer --help` |
-| live change fails in `add` | `apply failed; restoring backup`, then `rolled back` | read the `wg` error above it |
-| live change fails in `remove` | `apply failed; restore from PATH.bak-*` | the device may still have access: restore the backup, fix the cause, remove again |
+| live change fails | `apply failed; the old peers were restored and nothing was changed` | read the `wg` error above it, fix the cause, run the command again |
+| the old peers can't be restored either | `... the live peers may differ from PATH` | check `wg show`; a removed device may still have access |
+| `wg-quick strip` fails, or the config has no `PrivateKey` | `wg-quick strip cannot use the server config; nothing was changed` | fix the server config |
+| another run is changing the config | `another wgpeer run is changing DIR; try again` | wait, then run it again |
 | no such peer | `no peer named 'NAME'` | check `wgpeer list` |
 | question not answered with `y` | `aborted` | nothing was changed |
 | no saved client config | `no saved config for 'NAME'` | remove and add the peer again |
@@ -56,10 +61,10 @@ Messages start with `wgpeer: ` and go to standard error. Every error exits with 
 
 ## Limits
 - One server with an IPv4 /24 address, listed first in its `Address` line. Peers get one IPv4 address.
-- Keep `WG_DIR` at `/etc/wireguard`: the live change always reads `/etc/wireguard/WG_IF.conf`.
+- The server config needs its `PrivateKey` line; a key loaded by `PreUp` is not supported.
 - Peers written by hand need a `# peer: NAME` comment to have a name, with `PublicKey` before
   `AllowedIPs` and the IPv4 address first; otherwise addresses in use may not be seen.
-- One run at a time: there is no lock.
+- One changing run at a time (`add`, `remove`); a second one is refused.
 - wgpeer never deletes backups.
 - It does not install WireGuard, start the interface, change firewall or DNS settings, edit or rename
   a peer, or deliver the config to the device.
