@@ -1,0 +1,13 @@
+{
+  "env": {
+    "SVENDAHL_STANDARDS": "enforce",
+    "SVENDAHL_PROFILE": "lite"
+  },
+  "permissions": {
+    "defaultMode": "plan",
+    "deny": [
+      "Edit(/.claude/settings.json)",
+      "Edit(/.claude/settings.local.json)"
+    ]
+  }
+}
