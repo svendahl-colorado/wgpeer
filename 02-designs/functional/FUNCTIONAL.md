@@ -8,7 +8,7 @@ Run as root, for example `sudo wgpeer list`. Only help works without root.
 
 | Command | Options and inputs | What the user gets | AC |
 |---|---|---|---|
-| `wgpeer add NAME` | `--pubkey KEY` (default: generate a key pair), `--ip ADDRESS` (default: next free), `--psk` (default: off) | the peer is live; `Added 'NAME' at ADDRESS. Client config: PATH` | AC-01 to AC-09, AC-15, AC-16 |
+| `wgpeer add NAME` | `--pubkey KEY` (default: generate a key pair), `--ip ADDRESS` (default: next free), `--psk` (default: off) | the peer is live; `Added 'NAME' at ADDRESS. Client config: PATH` | AC-01 to AC-09, AC-15 to AC-17 |
 | `wgpeer remove NAME` | `--yes`, directly after the name, skips the question | the peer and its saved client config are gone; `Removed 'NAME'.` | AC-08, AC-10, AC-11 |
 | `wgpeer list` | none | a table: NAME, IP, HANDSHAKE | AC-12 |
 | `wgpeer show NAME` | none | the client config on screen, **including its keys** | AC-13 |
@@ -46,7 +46,10 @@ Messages start with `wgpeer: ` and go to standard error. Every error exits with 
 | bad name | `name must match [A-Za-z0-9._-], max 32 chars` | choose another name |
 | `ENDPOINT` missing | `ENDPOINT not set in PATH` | set it in the settings file |
 | duplicate | `peer 'NAME' already exists`, `ADDRESS already in use` or `public key already in use` | choose another, or remove the old peer |
-| bad key | `invalid public key` | paste the 44-character key from the device |
+| bad key | `invalid public key`, or `that is the server's own public key` | paste the 44-character key from the device |
+| name starts with `-` | `a name cannot start with -` | choose another name |
+| option without a value | `OPTION needs a value` | give the value |
+| bad `--ip` | `--ip must be an address from BASE.1 to BASE.254 that is not the server's own` | choose a free address |
 | server is not a /24 | `only /24 server addresses supported (found 'ADDRESS')` | see Limits |
 | subnet is full | `no free address in BASE.0/24` | remove a peer |
 | unknown option to `add` | `unknown option OPTION` | see `wgpeer --help` |
