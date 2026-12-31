@@ -32,14 +32,25 @@ syncconf)
   maybe_fail syncconf
   # As real wg does: whatever is not in the input is removed, so empty input removes every peer.
   text=$(cat "$3")
-  printf '%s\n' "$text" | sed -n 's/^[[:space:]]*[Pp]ublic[Kk]ey[[:space:]]*=[[:space:]]*\([^#[:space:]]*\).*/\1/p' >"$STUB_STATE/live"
+  # ignore_syncconf: report success and change nothing.
+  [[ ! -f "$STUB_STATE/ignore_syncconf" ]] || exit 0
+  # As the kernel does: one peer per key, and none with the interface's own key.
+  own=$(printf '%s\n' "$text" | sed -n 's/^PrivateKey = //p' | to_key)
+  printf '%s\n' "$text" | sed -n 's/^[[:space:]]*[Pp]ublic[Kk]ey[[:space:]]*=[[:space:]]*\([^#[:space:]]*\).*/\1/p' |
+    awk -v own="$own" '$0 != own && !seen[$0]++' >"$STUB_STATE/live"
+  # hup: the terminal goes away right after the live change.
+  [[ ! -f "$STUB_STATE/hup" ]] || kill -HUP "$PPID"
   ;;
 show)
   maybe_fail show
   case "$3" in
   public-key) echo "server-public-key" ;;
   peers) cat "$STUB_STATE/live" ;;
-  latest-handshakes) awk '{print $1 "\t0"}' "$STUB_STATE/live" ;;
+  latest-handshakes)
+    at=0
+    [[ ! -f "$STUB_STATE/handshake" ]] || at=$(<"$STUB_STATE/handshake")
+    awk -v at="$at" '{print $1 "\t" at}' "$STUB_STATE/live"
+    ;;
   esac
   ;;
 *) exit 2 ;;

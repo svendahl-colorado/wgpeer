@@ -23,15 +23,23 @@ need() { command -v "$1" >/dev/null || die "missing command: $1"; }
 # The settings file is shell code and runs as root. It is opened once, and the file that is checked
 # is the file that is run, so it cannot be swapped in between.
 load_settings() {
-  [[ -e "$CONF_FILE" ]] || return 0
+  if [[ ! -e "$CONF_FILE" ]]; then
+    # Only the default file is optional; a mistyped path must not act on the default server.
+    [[ -z "${WGPEER_CONF:-}" ]] || die "$CONF_FILE not found"
+    return 0
+  fi
   local fd mode
   [[ -f "$CONF_FILE" ]] || die "$CONF_FILE is not a regular file"
   exec {fd}<"$CONF_FILE"
   [[ -O "/dev/fd/$fd" ]] || die "$CONF_FILE must be owned by root; refusing to run it"
   mode=$(stat -L -c %a "/dev/fd/$fd")
   ((8#$mode & 022)) && die "$CONF_FILE can be written by others (mode $mode); refusing to run it"
+  # set -e can end the run inside the file without a word, so say which file it was. "source ||"
+  # would instead carry on past a failed line.
+  trap 'echo "wgpeer: $CONF_FILE failed to load; nothing was changed" >&2' EXIT
   # shellcheck disable=SC1090
   source "/dev/fd/$fd"
+  trap cleanup EXIT
   exec {fd}<&-
 }
 
@@ -44,7 +52,8 @@ configure() {
   CLIENT_DIR="$WG_DIR/clients"
 }
 
-STAGE="" # directory where the next server config is built
+SERVER_PUB="" # the server's own public key, set by commit_conf
+STAGE=""      # directory where the next server config is built
 cleanup() { [[ -z "$STAGE" ]] || rm -rf -- "$STAGE"; }
 trap cleanup EXIT
 
@@ -95,12 +104,18 @@ strip_conf() {
   printf '%s\n' "$out"
 }
 
+# wg quotes the line it cannot read, which may be a damaged key.
+hide_keys() { sed -E 's|[A-Za-z0-9+/]{20,}={0,2}|[hidden]|g'; }
+
 # Give stripped text to the interface, then check that the peers of FILE are the live ones.
 apply() { # TEXT FILE
-  local live want
-  wg syncconf "$WG_IF" <(printf '%s\n' "$1") || return 1
+  local live want said status=0
+  said=$(wg syncconf "$WG_IF" <(printf '%s\n' "$1") 2>&1) || status=1
+  [[ -z "$said" ]] || hide_keys <<<"$said" >&2
+  ((status == 0)) || return 1
   live=$(wg show "$WG_IF" peers) || return 1
   want=$(parse_peers "$2" | field 4) || return 1
+  want=$(grep -vxF -e "$SERVER_PUB" <<<"$want" || true)
   [[ "$(sort <<<"$live")" == "$(sort <<<"$want")" ]]
 }
 
@@ -138,10 +153,18 @@ check_stage() { # EXPECTED
 # Make the staged config live, then make it the server config. Any failure before that leaves the
 # server config as it was. A second pair of arguments renames the client config into place.
 commit_conf() {
-  local old new undo="apply failed; the old peers were restored and nothing was changed"
-  old=$(strip_conf "$TARGET") || die "wg-quick strip cannot use the server config; nothing was changed"
+  local old new line undo="apply failed; the old peers were restored and nothing was changed"
+  old=$(strip_conf "$SERVER_CONF") || die "wg-quick strip cannot use the server config; nothing was changed"
   new=$(strip_conf "$NEW") || die "wg-quick strip cannot use the new config; nothing was changed"
+  SERVER_PUB=$(printf '%s\n' "$(server_key)" | wg pubkey) || die "cannot derive the server's public key"
+  # The kernel ignores a peer with the interface's own key, so it could never be checked.
+  line=$(parse_peers "$NEW" | awk -F '\037' -v k="$SERVER_PUB" '$4 "" == k "" { print $1 }') || exit 1
+  [[ -z "$line" ]] ||
+    die "a peer in $SERVER_CONF has the server's own public key; remove that peer first; nothing was changed"
   backup || die "backup failed; nothing was changed"
+  # From here a half-done change would leave file and live peers different, so a hangup or Ctrl-C
+  # is ignored until the command ends.
+  trap '' HUP INT TERM
   if ! apply "$new" "$NEW"; then
     apply "$old" "$TARGET" ||
       die "apply failed and the old peers could not be restored: the live peers may differ from $SERVER_CONF"
@@ -151,11 +174,15 @@ commit_conf() {
     apply "$old" "$TARGET" || die "the live peers may differ from $SERVER_CONF"
     die "cannot write $SERVER_CONF; the old peers were restored"
   fi
-  (($# == 0)) || mv -- "$1" "$2" || die "the peer is live but $2 could not be written"
+  (($# == 0)) || mv -- "$1" "$2" || die "the peer is live but $2 could not be written, so its key is lost: remove the peer and add it again"
 }
 backup() {
   local file
-  file=$(mktemp "$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)-XXXXXX") && cp -p -- "$TARGET" "$file"
+  file=$(mktemp "$SERVER_CONF.bak-$(date +%Y%m%d-%H%M%S)-XXXXXX") || return 1
+  cp -p -- "$TARGET" "$file" || {
+    rm -f -- "$file"
+    return 1
+  }
 }
 
 # One line per peer: first line, last line, name, public key and all AllowedIPs, separated by \037.
@@ -169,6 +196,8 @@ parse_peers() { # [FILE]
       exit 3
     }
     function flush() {
+      if (in_peer && key == "") fail(first, "this peer has no PublicKey")
+      if (in_peer && seen[key]++) fail(first, "this PublicKey belongs to another peer too")
       if (in_peer) printf "%d\037%d\037%s\037%s\037%s\n", first, last, name, key, ips
       in_peer = 0
     }
@@ -230,17 +259,19 @@ server_key() {
   ' "$SERVER_CONF"
 }
 
-server_addr() {
+# Every address of the server, the first one first: it names the subnet.
+server_addrs() {
   awk '
     { sub(/#.*/, "") }
     tolower($0) ~ /^[[:space:]]*address[[:space:]]*=/ {
-      sub(/^[^=]*=/, ""); gsub(/[[:space:]]/, ""); split($0, list, ","); print list[1]; exit
+      sub(/^[^=]*=/, ""); gsub(/[[:space:]]/, ""); n = split($0, list, ",")
+      for (i = 1; i <= n; i++) print list[i]
     }
   ' "$SERVER_CONF"
 }
 
 # Last numbers of BASE taken by the server or a peer, including ranges narrower than the /24.
-used_hosts() { # BASE SERVER_IP PEERS
+used_hosts() { # BASE SERVER_IPS PEERS
   {
     echo "$2"
     field 5 <<<"$3" | tr ',' '\n'
@@ -291,12 +322,13 @@ cmd_add() {
     esac
   done
   [[ -n "$ENDPOINT" ]] || die "ENDPOINT not set in $CONF_FILE"
-  local peers addr base used
+  local peers addrs addr base used
   peers=$(parse_peers) || exit 1
   has "$name" "$(field 3 <<<"$peers")" && die "peer '$name' already exists"
-  addr=$(server_addr)
+  addrs=$(server_addrs)
+  addr=${addrs%%$'\n'*}
   base=${addr%.*}
-  used=$(used_hosts "$base" "${addr%/*}" "$peers")
+  used=$(used_hosts "$base" "$(sed 's|/.*||' <<<"$addrs")" "$peers")
   [[ "$addr" == */24 ]] || die "only /24 server addresses supported (found '$addr')"
   if [[ -z "$ip" ]]; then
     ip=$(next_ip "$base" "$used")
@@ -308,7 +340,7 @@ cmd_add() {
   local priv="" presk=""
   if [[ -z "$pub" ]]; then
     priv=$(wg genkey)
-    pub=$(wg pubkey <<<"$priv")
+    pub=$(printf '%s\n' "$priv" | wg pubkey)
   fi
   [[ "$pub" =~ ^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$ ]] || die "invalid public key"
   has "$pub" "$(field 4 <<<"$peers")" && die "public key already in use"
@@ -358,7 +390,11 @@ cmd_remove() {
   shift || true
   valid_name "$name"
   local yes=0
-  [[ "${1:-}" == "--yes" ]] && yes=1
+  if [[ "${1:-}" == "--yes" ]]; then
+    yes=1
+    shift
+  fi
+  (($# == 0)) || die "remove takes one name and --yes; unknown: $1"
   local peers match first last
   peers=$(parse_peers) || exit 1
   match=$(awk -F '\037' -v n="$name" '$3 "" == n ""' <<<"$peers")
@@ -366,7 +402,8 @@ cmd_remove() {
   [[ "$match" != *$'\n'* ]] || die "more than one peer is named '$name'; rename one in $SERVER_CONF"
   IFS=$'\037' read -r first last _ <<<"$match"
   if ((! yes)); then
-    read -r -p "Remove peer '$name'? [y/N] " a
+    local a=""
+    read -r -p "Remove peer '$name'? [y/N] " a || true
     [[ "$a" =~ ^[Yy]$ ]] || die "aborted"
   fi
   stage
@@ -415,7 +452,8 @@ cmd_show() {
 cmd_qr() {
   need qrencode
   valid_name "${1:-}"
-  qrencode -t ansiutf8 <"$CLIENT_DIR/$1.conf" || die "no saved config for '$1'"
+  [[ -f "$CLIENT_DIR/$1.conf" ]] || die "no saved config for '$1'"
+  qrencode -t ansiutf8 <"$CLIENT_DIR/$1.conf" || die "qrencode failed"
 }
 
 case "${1:-}" in

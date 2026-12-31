@@ -1,3 +1,4 @@
 #!/usr/bin/env bash
+[[ ! -f "$STUB_STATE/fail_qrencode" ]] || exit 1
 echo "QR:"
 cat
