@@ -40,7 +40,7 @@ USAGE
 }
 
 preflight() {
-  [[ $EUID -eq 0 ]] || die "run as root (sudo)"
+  [[ $(id -u) -eq 0 ]] || die "run as root (sudo)"
   need wg
   need wg-quick
   [[ -f "$SERVER_CONF" ]] || die "$SERVER_CONF not found"

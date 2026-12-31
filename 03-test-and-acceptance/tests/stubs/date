@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# A fixed clock.
+case "${1:-}" in
++%F) echo 2026-01-02 ;;
++%Y%m%d-%H%M%S) echo 20260102-030405 ;;
++%s) echo 1767323045 ;;
+*) exec /usr/bin/date "$@" ;;
+esac

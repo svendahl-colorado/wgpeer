@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Stand-in for "wg-quick strip": same rule for the argument as the real tool.
+set -euo pipefail
+[[ "$1" == strip ]] || exit 2
+
+if [[ -f "$STUB_STATE/fail_strip" ]]; then
+  echo "stub wg-quick: strip failed" >&2
+  exit 1
+fi
+file=$2
+[[ "$file" == */* ]] || file="$STUB_ETC/$file.conf"
+[[ "${file##*/}" =~ ^[a-zA-Z0-9_=+.-]{1,15}\.conf$ ]] || {
+  echo "wg-quick: the config file must be a valid interface name, followed by .conf" >&2
+  exit 1
+}
+[[ -f "$file" ]] || exit 1
+grep -Eiv '^[[:space:]]*(Address|DNS|MTU|Table|PreUp|PostUp|PreDown|PostDown|SaveConfig)[[:space:]]*=' "$file"

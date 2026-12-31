@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Stand-in for wg(8). Live state lives in $STUB_STATE; failures are switched on by files there.
+set -euo pipefail
+
+to_key() { sha256sum | cut -c1-64 | sed 's/../\\x&/g' | { read -r escaped; printf '%b' "$escaped"; } | base64; }
+
+next_key() {
+  local n=0
+  [[ ! -f "$STUB_STATE/counter" ]] || n=$(<"$STUB_STATE/counter")
+  echo $((n + 1)) >"$STUB_STATE/counter"
+  echo "stub-$n" | to_key
+}
+
+# fail_X fails every call of X; fail_X_once fails only the first.
+maybe_fail() {
+  if [[ -f "$STUB_STATE/fail_$1_once" ]]; then
+    rm "$STUB_STATE/fail_$1_once"
+  elif [[ ! -f "$STUB_STATE/fail_$1" ]]; then
+    return 0
+  fi
+  echo "stub wg: $1 failed" >&2
+  exit 1
+}
+
+case "$1" in
+genkey | genpsk) next_key ;;
+pubkey) to_key ;;
+syncconf)
+  maybe_fail syncconf
+  # As real wg does: whatever is not in the input is removed, so empty input removes every peer.
+  text=$(cat "$3")
+  printf '%s\n' "$text" | sed -n 's/^[[:space:]]*[Pp]ublic[Kk]ey[[:space:]]*=[[:space:]]*\([^#[:space:]]*\).*/\1/p' >"$STUB_STATE/live"
+  ;;
+show)
+  maybe_fail show
+  case "$3" in
+  public-key) echo "server-public-key" ;;
+  peers) cat "$STUB_STATE/live" ;;
+  latest-handshakes) awk '{print $1 "\t0"}' "$STUB_STATE/live" ;;
+  esac
+  ;;
+*) exit 2 ;;
+esac
