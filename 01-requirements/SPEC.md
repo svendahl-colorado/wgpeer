@@ -57,7 +57,7 @@ modernize plan. Each test in the Test column is in `03-test-and-acceptance/tests
 | AC-17 | If `--ip` is not a free address from .1 to .254 in the server's /24, `add` shall refuse and change nothing. | Steven Lindahl (2026-12-31) | `test_ac17_ip_check` |
 | AC-18 | If the settings file is not owned by root, or others can write to it, every command except help shall refuse. | Steven Lindahl (2026-12-31) | `test_ac18_settings_file` |
 | AC-19 | If applying a removal fails, `remove` shall leave the server config unchanged, try to restore the live peers, and exit 1. | Steven Lindahl (2026-12-31) | `test_ac19_remove_rollback` |
-| AC-20 | If the server config can't be read unambiguously, wgpeer shall name the line and change nothing. | Steven Lindahl (2026-12-31) | `test_ac20_ambiguous_config` |
+| AC-20 | If the server config can't be read unambiguously (including a PublicKey used twice or a peer without one), wgpeer shall name the line and change nothing; while a peer has the server's own key, wgpeer shall make no change except removing that peer. | Steven Lindahl (2026-12-31) | `test_ac20_ambiguous_config` |
 
 **Known gaps:** none open. The tests use stand-ins for `wg` and `wg-quick`; real WireGuard is checked
 by hand before a release.
@@ -97,10 +97,12 @@ The product owner confirms the criteria one by one (01-23).
 |---|---|---|---|
 | 2026-12-31 | 1.0 | Profile and triggers; AC-01 to AC-16; functional design; threat model with its ASVS statuses and known limits | Steven Lindahl |
 | 2026-12-31 | 1.1 | Modernize plan: AC-15 changed; AC-17 to AC-20; shfmt and bats-core in CI; Lite kept after the scan | Steven Lindahl |
+| 2026-12-31 | 1.2 | AC-20 extended after the review; review findings 1 to 16 to be corrected, 17 left | Steven Lindahl |
 
 ## Change log
 | Date | Version | Change |
 |---|---|---|
 | 2026-12-31 | 0.1 (draft) | Baseline inferred from the existing code by svendahl:analyst |
 | 2026-12-31 | 1.0 | Approved; open questions decided |
+| 2026-12-31 | 1.2 | AC-20 covers repeated, missing and server's own keys |
 | 2026-12-31 | 1.1 | AC-15 changed, AC-17 to AC-20 added; success measure; reason for checklist question 3 |

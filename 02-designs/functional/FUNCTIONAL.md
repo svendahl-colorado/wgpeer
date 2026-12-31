@@ -8,9 +8,9 @@ Run as root, for example `sudo wgpeer list`. Only help works without root.
 
 | Command | Options and inputs | What the user gets | AC |
 |---|---|---|---|
-| `wgpeer add NAME` | `--pubkey KEY` (default: generate a key pair), `--ip ADDRESS` (default: next free), `--psk` (default: off) | the peer is live; `Added 'NAME' at ADDRESS. Client config: PATH` | AC-01 to AC-09, AC-15 to AC-17 |
-| `wgpeer remove NAME` | `--yes`, directly after the name, skips the question | the peer and its saved client config are gone; `Removed 'NAME'.` | AC-08, AC-10, AC-11 |
-| `wgpeer list` | none | a table: NAME, IP, HANDSHAKE | AC-12 |
+| `wgpeer add NAME` | `--pubkey KEY` (default: generate a key pair), `--ip ADDRESS` (default: next free), `--psk` (default: off) | the peer is live; `Added 'NAME' at ADDRESS. Client config: PATH` | AC-01 to AC-09, AC-15 to AC-18, AC-20 |
+| `wgpeer remove NAME` | `--yes`, directly after the name, skips the question | the peer and its saved client config are gone; `Removed 'NAME'.` | AC-08, AC-10, AC-11, AC-18 to AC-20 |
+| `wgpeer list` | none | a table: NAME, IP, HANDSHAKE | AC-12, AC-18, AC-20 |
 | `wgpeer show NAME` | none | the client config on screen, **including its keys** | AC-13 |
 | `wgpeer qr NAME` | none; needs `qrencode` | the client config as a QR code, **including its keys** | AC-13 |
 | `wgpeer help`, `-h`, `--help`, or no command | none | usage text | |
@@ -32,9 +32,11 @@ does not read it, so its text shows the default paths.
   so a change removes them. Before a change, a server config, backup or client config that others can
   read is set to mode 600, with a message, and `clients/` to 700.
 - **Second run:** adding an existing name or removing a missing one is refused.
-- **If interrupted:** the server config is either the old or the new one, never a part of one. If
-  the live peers already changed, run the same command again. A `.wgpeer.*` directory may be left in
-  `WG_DIR`; it holds keys, is readable by root only and can be deleted.
+- **If interrupted:** once the live change starts, a hangup or Ctrl-C is ignored until the command
+  ends. `kill -9` or a power cut can still leave the live peers and the file different (a restart makes
+  the file win), and for `add` can lose the new client key: check `wg show` against `wgpeer list`, and
+  remove and add the peer again. A `.wgpeer.*` directory may be left in `WG_DIR`; it holds keys, is
+  readable by root only and can be deleted.
 
 ## Errors
 Messages start with `wgpeer: ` and go to standard error. Every error exits with 1.
@@ -61,6 +63,13 @@ Messages start with `wgpeer: ` and go to standard error. Every error exits with 
 | the old peers can't be restored either | `... the live peers may differ from PATH` | check `wg show`; a removed device may still have access |
 | `wg-quick strip` fails, or the config has no `PrivateKey` | `wg-quick strip cannot use the server config; nothing was changed` | fix the server config |
 | another run is changing the config | `another wgpeer run is changing DIR; try again` | wait, then run it again |
+| key used twice, or a peer without a key | `PATH line N: REASON; nothing was changed` | fix that line |
+| a peer has the server's own key | `a peer in PATH has the server's own public key; remove that peer first ...` | `wgpeer remove` it, or delete it from the file |
+| `remove` gets anything besides the name and `--yes` | `remove takes one name and --yes; unknown: ARGUMENT` | remove one peer per command |
+| the settings file named by `WGPEER_CONF` is missing | `PATH not found` | correct the path |
+| the settings file fails while loading | `PATH failed to load; nothing was changed` | fix the file |
+| the client config can't be written | `the peer is live but PATH could not be written, so its key is lost ...` | remove the peer and add it again |
+| `qrencode` fails | `qrencode failed` | read its error |
 | no such peer | `no peer named 'NAME'` | check `wgpeer list` |
 | name used twice | `more than one peer is named 'NAME'; rename one in PATH` | rename one in the server config |
 | the config can't be read for certain | `PATH line N: REASON; nothing was changed` | fix that line |
@@ -71,6 +80,8 @@ Messages start with `wgpeer: ` and go to standard error. Every error exits with 
 ## Limits
 - One server with an IPv4 /24 address, listed first in its `Address` line. Peers get one IPv4 address.
 - The server config needs its `PrivateKey` line; a key loaded by `PreUp` is not supported.
+- Every `[Interface]` address counts as used; the first one names the /24.
+- In an error from `wg`, anything that looks like a key is shown as `[hidden]`.
 - A peer written by hand gets a name from a `# peer: NAME` comment directly above `[Peer]` (no blank
   line) or inside its block. A comment anywhere else, two names on one peer or a second `PublicKey`
   is refused. An address inside another peer's /25 to /31 range counts as used. `list` shows the

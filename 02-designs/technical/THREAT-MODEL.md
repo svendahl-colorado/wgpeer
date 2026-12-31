@@ -24,9 +24,9 @@ compromised dependency. Root on the server is trusted.
 | C1 command line -> root process | name, address, public key | operator -> root | name, key and address format; the address is in the server's /24 |
 | C2 settings file -> root process | shell code, run as root | whoever can write the file -> root | owned by root and not writable by others, checked on the open file that is then run; `sudo` drops `WGPEER_CONF` |
 | C3 root process -> disk | all stored secrets, peer names | root -> anyone the file modes allow | file modes |
-| C4 root process -> `wg`, `wg-quick`, kernel | the whole live configuration | root -> kernel | exit status of `wg-quick strip` and `wg syncconf`; the input has a `PrivateKey`; the live peers match the file afterwards |
+| C4 root process -> `wg`, `wg-quick`, kernel | the whole live configuration | root -> kernel | exit status of `wg-quick strip` and `wg syncconf`; the input has a `PrivateKey`; the live peers match the file afterwards; keys in `wg` errors are hidden |
 | C5 server -> client device | client config with its keys | operator -> family or friend | none; the operator chooses the channel |
-| C6 code host -> server | the script itself | GitHub, CI -> root | the operator's review; CI runs lint only |
+| C6 code host -> server | the script itself | GitHub, CI -> root | the operator's review; CI runs lint and tests with tools pinned by commit or checksum |
 
 ## 2. What can go wrong? (STRIDE on each crossing)
 | Crossing | S | T | R | I | D | E |
@@ -67,7 +67,7 @@ wgpeer has no cryptography of its own; `wg` and the kernel do it. Statuses appro
 
 | ASVS item | Status | Reason or compensating control |
 |---|---|---|
-| 11.1.1 (key policy and life cycle) | gap | The path above is a start. A generated client private key is held by two parties, server and device; `--pubkey` avoids it. Retention: until the peer is removed (SPEC) |
+| 11.1.1 (key policy and life cycle) | waived (docs/WAIVERS.md, until 2027-12-31) | The path above is a start. A generated client private key is held by two parties, server and device; `--pubkey` avoids it. Retention: until the peer is removed (SPEC) |
 | 11.1.2 (key inventory) | met by this file | The secret's path table; review it with each change |
 | 11.2.1, 11.5.1, 11.6.1 (validated implementation, randomness, key generation) | met | Keys come only from `wg genkey`, `wg pubkey` and `wg genpsk` |
 | 11.2.2 (agility) | accepted | WireGuard fixes its algorithms; keys are replaced by `remove` and `add` |
@@ -76,7 +76,7 @@ wgpeer has no cryptography of its own; `wg` and the kernel do it. Statuses appro
 | 13.1.1 (communication needs) | met | wgpeer opens no network connection; it calls local tools only |
 | 13.2.1, 13.2.3 to 13.2.5 (service credentials, outbound allowlists) | n/a | No back-end services and no outbound calls |
 | 13.2.2, 13.3.2 (least privilege) | met | Root is needed to change WireGuard; key files are owner-only (T01) |
-| 13.3.1 (secrets management) | gap | Plain files, because `wg-quick` reads its keys from one. Needs a decision or a waiver (also 06-14) |
+| 13.3.1 (secrets management) | waived | Plain files, because `wg-quick` reads its keys from one (docs/WAIVERS.md, until 2027-12-31) |
 | 13.4.1 (no source control data deployed) | met | The README installs the single script |
 | 13.4.2 to 13.4.5 (debug, web server) | n/a | No web server or debug mode |
 | Level 3: 13.3.1 hardware clause, 13.3.3 | not adopted (proposed) | wgpeer relies on `wg-quick` and its key file; root-only files compensate |
@@ -84,7 +84,7 @@ wgpeer has no cryptography of its own; `wg` and the kernel do it. Statuses appro
 | Level 3: 11.1.4 (migration plan) | defer (proposed) | Follows WireGuard |
 
 ## 5. Did we do a good enough job?
-- Reviewed: approver (Steven Lindahl), 2026-12-31; no fresh-context review yet
+- Reviewed: approver (Steven Lindahl), 2026-12-31; fresh-context review of the fixes 2026-12-31
 - Every ID has a passing test: yes (`03-test-and-acceptance/tests/`); real WireGuard is checked by hand
 
 ## Known limits (accepted by the approver, 2026-12-31)
